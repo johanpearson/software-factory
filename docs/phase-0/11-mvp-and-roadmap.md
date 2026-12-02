@@ -34,6 +34,8 @@ The deferred items in §3, plus all Stage 3–8 automation.
 
 ## 2. Roadmap
 
+**Progress is tracked in [GitHub milestones](https://github.com/johanpearson/software-factory/milestones)** (one per phase below) and their issues. This table is the plan, not the status.
+
 The brief's phases are kept, but re-sequenced so that **execution happens early** (a walking skeleton). Sizes are relative (S ≈ days, M ≈ 1–2 weeks, L ≈ 3+ weeks of part-time solo work with AI assistance). They are indicative, not commitments.
 
 | Phase | Name | Scope | Exit criteria | Size |
