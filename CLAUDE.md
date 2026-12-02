@@ -49,7 +49,7 @@ Every change goes on a branch and through a PR with auto-merge (`gh pr merge --a
 | `pnpm install` | Install workspace dependencies (build scripts are blocked by default; approve explicitly) |
 | `pnpm check` | Lint (Biome) + typecheck (tsc) + tests (Vitest); same as CI |
 | `pnpm format` | Apply Biome formatting and safe fixes (Markdown is excluded so ADRs aren't rewritten) |
-| `pnpm db:up` / `pnpm db:down` | Start / stop local Postgres (127.0.0.1:5432) |
+| `pnpm db:up` / `pnpm db:down` | Start / stop local Postgres (127.0.0.1:5442 by default; `POSTGRES_PORT` overrides) |
 | `pnpm --filter @factory/api dev` | API on http://127.0.0.1:4000 |
 | `pnpm --filter @factory/web dev` | Dashboard on http://127.0.0.1:5173 (proxies `/api` to the API) |
 | `pnpm --filter @factory/worker start` | Worker (run inside WSL2 for real jobs); refuses to start if billing-override variables are set |
