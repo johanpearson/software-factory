@@ -8,7 +8,7 @@ services:
       # Local-only development credential; the port is not exposed beyond localhost.
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-factory-local}
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5442}:5432"
     volumes:
       - factory-pg:/var/lib/postgresql/data
     healthcheck:
