@@ -26,9 +26,9 @@ Likelihood (L) and Impact (I): H/M/L.
 | # | Assumption | How to verify | When |
 |---|---|---|---|
 | A1 | Pro includes Sonnet- and Opus-class models in Claude Code, with Opus consuming limits faster | Check `/model` and `/status` in Claude Code on your account | Phase 1a |
-| A2 | Agent SDK sessions authenticate with the existing `claude login` subscription credentials on the worker host | Spike in Phase 1a | Phase 1a |
-| A3 | The Agent SDK reports per-session token usage and a notional cost usable for metering | Spike | Phase 1a |
-| A4 | ~~Claude Code sandboxing is not available on native Windows but is in WSL2~~ **Verified 2026-12-02** (sandboxing docs). Still open: whether the sandbox applies to Agent SDK/headless sessions | Phase 1a spike | Phase 1a |
+| A2 | ~~Agent SDK sessions authenticate with the existing `claude login` subscription credentials~~ **Verified 2026-12-02** ([spike](../spikes/2026-12-02-agent-sdk-in-wsl2.md)) | — | Done |
+| A3 | ~~The Agent SDK reports per-session token usage and a notional cost~~ **Verified 2026-12-02** ([spike](../spikes/2026-12-02-agent-sdk-in-wsl2.md)) | — | Done |
+| A4 | ~~Claude Code sandboxing is not available on native Windows but is in WSL2~~ **Verified 2026-12-02** (sandboxing docs), and the sandbox applies to Agent SDK sessions ([spike](../spikes/2026-12-02-agent-sdk-in-wsl2.md)) | — | Done |
 | A5 | Pro price ~$20/month; Max $100/$200; GitHub free tier sufficient | Pricing pages | Before Phase 3 |
 | A6 | Pro throughput supports roughly 1–3 factory workflow runs per day alongside normal interactive use | Measure in Phase 1b–2 | Phase 2 |
 | A7 | Stitch free quota is sufficient for design work on one product at a time | Stitch account limits | Phase 4 |
