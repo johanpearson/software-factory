@@ -1,0 +1,14 @@
+# Architecture Decision Records
+
+Format: context → decision → consequences. An ADR is never edited after acceptance except to change its status; a new ADR supersedes it.
+
+| ADR | Title | Status | Date |
+|---|---|---|---|
+| [0001](0001-agent-runtime-claude-agent-sdk.md) | Agent runtime: Claude Agent SDK on a local worker, signed in with Pro | Accepted | 2026-12-02 |
+| [0002](0002-typescript-stack.md) | TypeScript stack: Vite + React, Fastify, Drizzle, PostgreSQL, pg-boss | Accepted | 2026-12-02 |
+| [0003](0003-local-only-hosting-for-mvp.md) | Local-only hosting for the MVP | Accepted | 2026-12-02 |
+| [0004](0004-walking-skeleton-roadmap.md) | Walking-skeleton roadmap | Accepted | 2026-12-02 |
+| [0005](0005-engineering-toolkit.md) | Engineering toolkit: upstream pstack + a few adopted tools | Accepted | 2026-12-02 |
+| [0006](0006-metered-providers-off-by-default.md) | Metered AI providers off by default, budget-gated | Accepted | 2026-12-02 |
+| [0007](0007-artefacts-in-git.md) | Lifecycle artefacts live in git; approvals bind to content | Accepted | 2026-12-02 |
+| [0008](0008-worker-in-wsl2.md) | Execution worker runs in WSL2 | Accepted | 2026-12-02 |
