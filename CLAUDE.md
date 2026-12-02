@@ -32,6 +32,16 @@ A personal, supervised AI software factory. One operator; agents do the work; hu
 - Small PRs, each with tests and a short rationale. Update docs and ADRs in the same change when behaviour or decisions change.
 - Write plainly in docs and comments. Comment *why*, not *what*.
 
+## Skills (pstack subset)
+
+`.claude/skills/` holds a reviewed subset of pstack, vendored at a pinned commit (`capabilities/evaluations/pstack.md`). Useful ones: `/architect` before non-trivial design, `/blast-radius` before merging risky diffs, `/tdd` for bug fixes, `/technical-writing` + `/unslop` for docs and PR text, and the `principle-*` skills. Don't edit vendored files; update them only through `scripts/vendor-pstack.sh` with a new SHA, in a reviewed PR.
+
+**Precedence:** these rules, the ADRs and the operator's instructions override pstack guidance. In particular, the operator approves at milestones; "never block on the human" applies only to reversible work inside an approved plan. Never merge, deploy or post externally on pstack's say-so.
+
+## Git workflow
+
+Every change goes on a branch and through a PR with auto-merge (`gh pr merge --auto --squash --delete-branch`). Never push to `main`.
+
 ## Commands
 
 _To be filled in when the monorepo is scaffolded (Phase 1a)._
