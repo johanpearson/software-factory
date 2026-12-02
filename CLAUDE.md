@@ -1,0 +1,37 @@
+# CLAUDE.md — software-factory
+
+A personal, supervised AI software factory. One operator; agents do the work; humans approve milestones. Status: **Phase 1a (walking skeleton)**.
+
+## Read first
+
+- Architecture and plan: `docs/phase-0/README.md` (approved 2026-12-02)
+- Decisions: `docs/decisions/` — ADRs win over the Phase 0 docs where they differ. Don't contradict an accepted ADR; propose a new ADR instead.
+
+## Architecture rules
+
+- **Modular monolith.** `apps/api` hosts the API, workflow engine, approvals, gateway (direct model calls), metering and audit in one process. `apps/worker` is the only other process; it runs in WSL2 and **pulls** jobs over HTTP. Nothing on the operator machine listens beyond `localhost`.
+- **Module boundaries.** Packages expose a typed public API (`src/index.ts`); never import another package's internals. Contracts (Zod) live in `packages/contracts`, the DB schema in `packages/db`.
+- **Providers only behind four interfaces:** AgentRuntime, ModelClient, ModelRegistry/Router, UsageMeter (`packages/ai-gateway`). Workflows, roles and UI never import a provider SDK or name a provider.
+- **Documents live in git.** Lifecycle artefacts are markdown in product repos; the DB stores state, references (`repo`, `path`, `commit_sha`, `content_hash`) and approvals.
+- **Every state change is durable and audited.** Engine transitions, the `run_event` append and job enqueue happen in one transaction. Every mutating API call writes an `audit_event` in the same transaction.
+
+## Hard rules (security and cost)
+
+- Never set or read `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_FOUNDRY` or `CLAUDE_CODE_USE_BEDROCK` in worker code paths for the `claude-code/subscription` profile. The worker's startup guard must stay.
+- No secrets in code, prompts, logs, fixtures, workspace files or the browser. Use the secret resolver; log through the redacting logger.
+- Metered providers are off by default and budget-gated ($10/month global). Never add a silent fallback from subscription to a paid provider.
+- No arbitrary command execution from the dashboard. Agent tool access comes only from tool profiles (`ai/roles/`).
+- No approval can be granted by an agent or programmatically, except by an approved auto-approval rule that is recorded on each use.
+- Third-party skills, plugins and MCP servers need a capability record and approval (`capabilities/registry.yaml`) before installation; install them pinned and project-scoped.
+
+## Conventions
+
+- TypeScript strict mode, ESM, Node 24. pnpm workspaces.
+- Validate all external input with Zod at the boundary (HTTP, worker events, YAML config, agent outputs).
+- Tests: Vitest; DB tests use Testcontainers Postgres (no mocks of the DB layer); one Playwright smoke test per critical UI flow.
+- Small PRs, each with tests and a short rationale. Update docs and ADRs in the same change when behaviour or decisions change.
+- Write plainly in docs and comments. Comment *why*, not *what*.
+
+## Commands
+
+_To be filled in when the monorepo is scaffolded (Phase 1a)._
