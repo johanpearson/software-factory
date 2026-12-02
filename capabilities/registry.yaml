@@ -1,0 +1,28 @@
+# Capability registry: source of truth for tools, skills, plugins, MCP servers,
+# models and integrations the factory may use. See docs/phase-0/08-capability-evaluation.md.
+#
+# status: proposed | evaluating | approved | rejected | deprecated
+# kind:   global-factory | project | ai-provider | development-tool | production-integration
+# scope:  project | user | worker
+
+- id: pstack
+  name: pstack (reviewed subset)
+  category: skills-pack
+  kind: development-tool
+  source: https://github.com/cursor/plugins/tree/main/harness/pstack/claude-code
+  version: 2d63484fd8cfee92618c79d2131d5e53822cb40f   # pstack 0.15.50
+  license: MIT
+  dependencies: [claude-code]
+  compatibility: { claude_code: ">=2.1", os: [windows, wsl2, macos, linux] }
+  install: "bash scripts/vendor-pstack.sh <sha>  # vendors into .claude/skills/"
+  scope: project
+  permissions: [read-repo, edit-repo]            # via Claude Code; skills ship no hooks, MCP or settings
+  network_egress: []
+  security_notes: >-
+    36 of 61 skills vendored after full read. All are disable-model-invocation (user-invoked only).
+    Excluded poteto-mode (autonomous external actions, self-merge), setup-pstack (writes global
+    ~/.claude/rules), make-bot-ui (curl | sudo sh), arena/swarm/interrogate (Opus fan-out cost).
+  cost: none (subscription usage only when invoked)
+  status: approved
+  approval_id: operator-2026-12-02-adr-0005   # replaced by a DB approval id once the approvals service exists
+  evaluation: capabilities/evaluations/pstack.md
