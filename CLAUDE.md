@@ -38,9 +38,24 @@ A personal, supervised AI software factory. One operator; agents do the work; hu
 
 **Precedence:** these rules, the ADRs and the operator's instructions override pstack guidance. In particular, the operator approves at milestones; "never block on the human" applies only to reversible work inside an approved plan. Never merge, deploy or post externally on pstack's say-so.
 
+## Work tracking
+
+GitHub Issues are the source of truth for what to do next:
+
+- one milestone per roadmap phase
+- PR-sized issues for the current phase
+- one `epic` issue per later phase, broken down when that phase starts
+
+Labels: `area:*`, `spike`, `security`, `epic`.
+
+- **Start of a session:** `gh issue list --milestone "<current phase>" --state open`. Pick the lowest-numbered issue whose "Depends on" issues are closed, unless the operator says otherwise.
+- **Work found along the way:** open an issue in the right milestone rather than widening the current PR.
+- **Every PR** says `Closes #<n>` for the issue it finishes.
+- **Before starting a new phase:** break its epic into issues and show them to the operator (milestone approval).
+
 ## Git workflow
 
-Every change goes on a branch and through a PR with auto-merge (`gh pr merge --auto --squash --delete-branch`). Never push to `main`.
+Every change goes on a branch and through a PR with auto-merge (`gh pr merge --auto --squash --delete-branch`). Never push to `main`. The `main-protection` ruleset requires the CI job `check`, so auto-merge waits for green CI. If a CI job is renamed or added, update the ruleset too.
 
 ## Commands
 
