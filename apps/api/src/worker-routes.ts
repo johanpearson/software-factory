@@ -86,11 +86,13 @@ export function registerWorkerRoutes(app: FastifyInstance, deps: WorkerDeps): vo
 	});
 
 	// Long-poll: holds the request until a job is available or the wait ends.
-	app.post("/worker/lease", async (request): Promise<LeaseResponse> => {
+	app.post("/worker/lease", async (request, reply): Promise<LeaseResponse> => {
 		const workerId = workerIdOf(request);
 		const { waitSeconds } = LeaseRequest.parse(request.body ?? {});
 		let closed = false;
-		request.raw.once("close", () => {
+		// The response closes early only if the client goes away. The request's own "close" fires as
+		// soon as its body is read, which made every empty lease return at once and the worker spin.
+		reply.raw.once("close", () => {
 			closed = true;
 		});
 		const until = Date.now() + waitSeconds * 1000;
