@@ -31,7 +31,7 @@ pnpm --filter @factory/web dev      # http://127.0.0.1:5173
 **3. Worker (PowerShell, third terminal; needs the API running)**
 
 ```powershell
-.scriptsworker-wsl.ps1
+.\scripts\worker-wsl.ps1
 ```
 
 Stop each with Ctrl+C. `pnpm db:down` stops Postgres; the data stays.
