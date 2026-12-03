@@ -286,6 +286,24 @@ export const worker = pgTable(
 	(t) => [uniqueIndex("worker_token_hash_uq").on(t.tokenHash)],
 );
 
+// One-time codes the operator hands to a worker host. Only the hash is stored; a code works once
+// and only before it expires (issue #10).
+export const workerEnrolment = pgTable(
+	"worker_enrolment",
+	{
+		id: uuid("id").primaryKey().defaultRandom(),
+		codeHash: text("code_hash").notNull(),
+		createdAt: createdAt(),
+		expiresAt: ts("expires_at").notNull(),
+		usedAt: ts("used_at"),
+		workerId: uuid("worker_id").references(() => worker.id),
+	},
+	(t) => [
+		uniqueIndex("worker_enrolment_code_hash_uq").on(t.codeHash),
+		check("worker_enrolment_used_ck", sql`(${t.usedAt} is null) = (${t.workerId} is null)`),
+	],
+);
+
 export const jobLease = pgTable(
 	"job_lease",
 	{

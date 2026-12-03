@@ -29,6 +29,13 @@
 			"when": 1796284284499,
 			"tag": "0003_operator_session",
 			"breakpoints": true
+		},
+		{
+			"idx": 4,
+			"version": "7",
+			"when": 1796285154406,
+			"tag": "0004_worker_enrolment",
+			"breakpoints": true
 		}
 	]
 }

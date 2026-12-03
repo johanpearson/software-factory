@@ -7,7 +7,14 @@ import type {
 	ApprovalView,
 	CreateApprovalRequest,
 	DecideApprovalRequest,
+	EnrolWorkerRequest,
+	EnrolWorkerResponse,
+	HeartbeatResponse,
+	JobLease,
+	JobResult,
 	Step,
+	WorkerEvent,
+	WorkerView,
 	WorkflowDefinition,
 	WorkflowDefinitionInput,
 } from "@factory/contracts";
@@ -15,14 +22,17 @@ import {
 	type actorTypes,
 	approval,
 	auditEvent,
+	jobLease,
+	type leaseEndReasons,
 	QUEUE_SCHEMA,
 	runEvent,
 	schema,
 	stepRun,
+	worker,
 	workflowDefinition,
 	workflowRun,
 } from "@factory/db";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import { type ConnectionOptions, PgBoss } from "pg-boss";
@@ -44,6 +54,13 @@ import {
 	type RunStatus,
 	type StepStatus,
 } from "./reducer.ts";
+import {
+	DEFAULT_ENROLMENT_TTL_SECONDS,
+	enrol,
+	insertEnrolmentCode,
+	listWorkerViews,
+	workerForToken,
+} from "./workers.ts";
 
 /** Jobs for the worker to lease (issue #10). The job id is the step run id. */
 export const AGENT_TASK_QUEUE = "agent_task";
@@ -67,6 +84,12 @@ export interface EngineOptions {
 	pollingIntervalSeconds?: number;
 	/** Needed to decide any approval that is bound to artefacts; without it those fail closed. */
 	artefactResolver?: ArtefactResolver;
+	/** How long a lease lasts without a heartbeat. */
+	leaseSeconds?: number;
+	/** How often the engine looks for expired leases; 0 disables the timer (tests call it directly). */
+	leaseSweepSeconds?: number;
+	/** Clock for lease times; tests move it instead of sleeping. */
+	now?: () => Date;
 }
 
 export interface AgentTaskJob {
@@ -84,6 +107,11 @@ export class NotFoundError extends Error {
 	override name = "NotFoundError";
 }
 
+/** The caller no longer holds the lease: it expired, ended, or belongs to another worker. */
+export class LeaseLostError extends Error {
+	override name = "LeaseLostError";
+}
+
 type Db = NodePgDatabase<typeof schema>;
 interface Tx {
 	db: Db;
@@ -99,6 +127,10 @@ export class WorkflowEngine {
 	readonly #logger: EngineLogger;
 	readonly #pollingIntervalSeconds: number;
 	readonly #artefactResolver: ArtefactResolver | undefined;
+	readonly #leaseSeconds: number;
+	readonly #leaseSweepSeconds: number;
+	readonly #now: () => Date;
+	#sweepTimer: NodeJS.Timeout | undefined;
 	// Definition rows never change once referenced, so caching by id is safe.
 	readonly #definitions = new Map<string, WorkflowDefinition>();
 
@@ -106,6 +138,9 @@ export class WorkflowEngine {
 		this.#logger = options.logger ?? silentLogger;
 		this.#pollingIntervalSeconds = options.pollingIntervalSeconds ?? 2;
 		this.#artefactResolver = options.artefactResolver;
+		this.#leaseSeconds = options.leaseSeconds ?? 60;
+		this.#leaseSweepSeconds = options.leaseSweepSeconds ?? 10;
+		this.#now = options.now ?? (() => new Date());
 		this.#pool = new pg.Pool({ connectionString: options.connectionString });
 		this.#boss = new PgBoss({
 			connectionString: options.connectionString,
@@ -140,9 +175,18 @@ export class WorkflowEngine {
 				}
 			},
 		);
+		if (this.#leaseSweepSeconds > 0) {
+			this.#sweepTimer = setInterval(() => {
+				this.expireLeases().catch((err: unknown) =>
+					this.#logger.error({ err }, "lease sweep failed"),
+				);
+			}, this.#leaseSweepSeconds * 1000);
+			this.#sweepTimer.unref();
+		}
 	}
 
 	async stop(): Promise<void> {
+		clearInterval(this.#sweepTimer);
 		await this.#boss.stop({ graceful: true, timeout: 5_000 });
 		await this.#pool.end();
 	}
@@ -717,6 +761,354 @@ export class WorkflowEngine {
 		}
 	}
 
+	// ---- Workers and job leasing (issue #10) ----
+	//
+	// Lock order everywhere: job_lease row first, then the run row. Paths that only know the run
+	// (cancel, deadline) never touch lease rows, so the two orders cannot cross.
+
+	/** The operator creates a one-time code and hands it to the worker host. */
+	async createEnrolmentCode(
+		actor: Actor,
+		ttlSeconds = DEFAULT_ENROLMENT_TTL_SECONDS,
+	): Promise<{ code: string; expiresAt: Date }> {
+		requireOperator(actor, "create enrolment codes");
+		return this.#transaction(async ({ db }) => {
+			const created = await insertEnrolmentCode(db, this.#now(), ttlSeconds);
+			await audit(db, actor, "worker.enrolment_code_created", "worker", "-", {
+				expiresAt: created.expiresAt.toISOString(),
+			});
+			return created;
+		});
+	}
+
+	/** Spends a code and returns the worker's token. The caller has no identity before this. */
+	async enrolWorker(input: EnrolWorkerRequest): Promise<EnrolWorkerResponse> {
+		return this.#transaction(async ({ db }) => {
+			const created = await enrol(db, this.#now(), input);
+			await audit(
+				db,
+				{ type: "worker", id: created.workerId },
+				"worker.enrolled",
+				"worker",
+				created.workerId,
+				{ name: input.name },
+			);
+			return created;
+		});
+	}
+
+	/** Resolves a bearer token. A revoked worker's token is refused here, on every request. */
+	async authenticateWorker(token: string): Promise<{ workerId: string } | null> {
+		const client = await this.#pool.connect();
+		try {
+			const found = await workerForToken(drizzle(client, { schema }), token);
+			return found ? { workerId: found.id } : null;
+		} finally {
+			client.release();
+		}
+	}
+
+	async listWorkers(): Promise<WorkerView[]> {
+		const client = await this.#pool.connect();
+		try {
+			return await listWorkerViews(drizzle(client, { schema }));
+		} finally {
+			client.release();
+		}
+	}
+
+	/**
+	 * Blocks the worker's token and takes back its leases; each step is retried under its retry
+	 * policy. The token is blocked first and in its own transaction, so it stops working at once.
+	 */
+	async revokeWorker(workerId: string, actor: Actor): Promise<void> {
+		requireOperator(actor, "revoke workers");
+		await this.#transaction(async ({ db }) => {
+			const revoked = await db
+				.update(worker)
+				.set({ revokedAt: this.#now() })
+				.where(and(eq(worker.id, workerId), isNull(worker.revokedAt)))
+				.returning({ id: worker.id });
+			if (revoked.length === 0) {
+				const [existing] = await db
+					.select({ id: worker.id })
+					.from(worker)
+					.where(eq(worker.id, workerId));
+				if (!existing) throw new NotFoundError(`no worker ${workerId}`);
+				return; // already revoked
+			}
+			await audit(db, actor, "worker.revoked", "worker", workerId, {});
+		});
+		const live = await this.#pool.query<{ step_run_id: string }>(
+			"select step_run_id from job_lease where worker_id = $1 and ended_at is null",
+			[workerId],
+		);
+		for (const row of live.rows) {
+			await this.#endLeaseWithFailure(row.step_run_id, "revoked", "worker was revoked", () => true);
+		}
+	}
+
+	/**
+	 * Hands the next queued step to a worker, or returns null if there is none. The queue fetch,
+	 * the step's move to `running` and the lease row commit together, so a job is never held
+	 * without a lease row to expire.
+	 */
+	async leaseJob(workerId: string): Promise<JobLease | null> {
+		await this.#touchWorker(workerId);
+		return this.#transaction(async (tx) => {
+			const [job] = await this.#boss.fetch<AgentTaskJob>(AGENT_TASK_QUEUE, {
+				...tx.queue,
+				batchSize: 1,
+			});
+			if (!job) return null;
+			const { stepRunId, runId } = job.data;
+			const state = await this.#lockRun(tx.db, runId);
+			const { current } = state.run;
+			// The step was cancelled or superseded while its job waited: drop the job.
+			if (
+				!current ||
+				current.id !== stepRunId ||
+				current.status !== "queued" ||
+				state.run.status !== "running"
+			) {
+				await this.#boss.complete(AGENT_TASK_QUEUE, job.id, null, tx.queue);
+				return null;
+			}
+			const now = this.#now();
+			const leaseExpiresAt = new Date(now.getTime() + this.#leaseSeconds * 1000);
+			const [stepRow] = await tx.db
+				.update(stepRun)
+				.set({ status: "running", startedAt: now, updatedAt: now })
+				.where(eq(stepRun.id, stepRunId))
+				.returning({ input: stepRun.input });
+			await tx.db.insert(jobLease).values({
+				stepRunId,
+				workerId,
+				jobId: job.id,
+				leasedAt: now,
+				heartbeatAt: now,
+				expiresAt: leaseExpiresAt,
+			});
+			await event(tx.db, runId, stepRunId, "step.leased", { workerId, attempt: current.attempt });
+			await audit(tx.db, { type: "worker", id: workerId }, "job.leased", "step_run", stepRunId, {
+				runId,
+				attempt: current.attempt,
+			});
+			const [run] = await tx.db
+				.select({ context: workflowRun.context })
+				.from(workflowRun)
+				.where(eq(workflowRun.id, runId));
+			return {
+				stepRunId,
+				runId,
+				stepKey: current.stepKey,
+				attempt: current.attempt,
+				step: stepRow?.input,
+				runContext: (run?.context ?? {}) as Record<string, unknown>,
+				leaseExpiresAt: leaseExpiresAt.toISOString(),
+				leaseSeconds: this.#leaseSeconds,
+			};
+		});
+	}
+
+	/**
+	 * Extends the lease. Not audited: it changes only the lease row, and one entry per beat would
+	 * bury the audit log. Throws {@link LeaseLostError} if the lease is gone or the step is no
+	 * longer running (deadline reached), after ending the lease so it is not left dangling.
+	 */
+	async heartbeat(stepRunId: string, workerId: string): Promise<HeartbeatResponse> {
+		await this.#touchWorker(workerId);
+		const result = await this.#transaction(async ({ db }) => {
+			const lease = await this.#liveLease(db, stepRunId, workerId);
+			const [row] = await db
+				.select({ stepStatus: stepRun.status, runStatus: workflowRun.status })
+				.from(stepRun)
+				.innerJoin(workflowRun, eq(workflowRun.id, stepRun.runId))
+				.where(eq(stepRun.id, stepRunId));
+			if (!row || row.stepStatus !== "running") {
+				await endLease(db, lease.id, this.#now(), "expired");
+				return null;
+			}
+			const now = this.#now();
+			const leaseExpiresAt = new Date(now.getTime() + this.#leaseSeconds * 1000);
+			await db
+				.update(jobLease)
+				.set({ heartbeatAt: now, expiresAt: leaseExpiresAt })
+				.where(eq(jobLease.id, lease.id));
+			return {
+				leaseExpiresAt: leaseExpiresAt.toISOString(),
+				cancelRequested: row.runStatus === "cancelling",
+			};
+		});
+		if (!result) throw new LeaseLostError("the step is no longer running");
+		return result;
+	}
+
+	/**
+	 * Appends worker events to the run's log. They are the audit of what the agent did, so each
+	 * is stored under a `worker.` type that no engine transition can collide with.
+	 */
+	async recordWorkerEvents(
+		stepRunId: string,
+		workerId: string,
+		events: readonly WorkerEvent[],
+	): Promise<void> {
+		await this.#transaction(async ({ db }) => {
+			await this.#liveLease(db, stepRunId, workerId);
+			const [target] = await db
+				.select({ runId: stepRun.runId })
+				.from(stepRun)
+				.where(eq(stepRun.id, stepRunId));
+			if (!target) throw new NotFoundError(`no step run ${stepRunId}`);
+			await db.insert(runEvent).values(
+				events.map((e) => ({
+					runId: target.runId,
+					stepRunId,
+					type: `worker.${e.kind}`,
+					payload: e.data,
+				})),
+			);
+		});
+	}
+
+	/** The worker reports how its attempt ended. The engine decides what happens next. */
+	async finishJob(stepRunId: string, workerId: string, result: JobResult): Promise<CommandResult> {
+		const actor: Actor = { type: "worker", id: workerId };
+		return this.#transaction(async (tx) => {
+			const lease = await this.#liveLease(tx.db, stepRunId, workerId);
+			const applied = await this.#stepEventInTx(
+				tx,
+				stepRunId,
+				actor,
+				(): EngineEvent => {
+					switch (result.status) {
+						case "completed":
+							return {
+								type: "step_completed",
+								stepRunId,
+								outcome: result.outcome,
+								output: result.output,
+							};
+						case "failed":
+							return {
+								type: "step_failed",
+								stepRunId,
+								error: result.error,
+								retryable: result.retryable,
+							};
+						case "cancelled":
+							return { type: "cancel_acknowledged", stepRunId };
+					}
+				},
+				false,
+			);
+			await endLease(
+				tx.db,
+				lease.id,
+				this.#now(),
+				result.status === "completed"
+					? "completed"
+					: result.status === "failed"
+						? "failed"
+						: "cancelled",
+			);
+			await this.#boss.complete(AGENT_TASK_QUEUE, lease.jobId, null, tx.queue);
+			return applied;
+		});
+	}
+
+	/**
+	 * Requeues steps whose worker stopped heartbeating, under each step's retry policy. Runs on a
+	 * timer; also callable directly. Returns how many leases it expired.
+	 */
+	async expireLeases(): Promise<number> {
+		const now = this.#now();
+		const due = await this.#pool.query<{ step_run_id: string }>(
+			"select step_run_id from job_lease where ended_at is null and expires_at <= $1",
+			[now],
+		);
+		let expired = 0;
+		for (const row of due.rows) {
+			try {
+				const ended = await this.#endLeaseWithFailure(
+					row.step_run_id,
+					"expired",
+					"lease expired: the worker stopped heartbeating",
+					// Re-checked under the lock: a heartbeat may have extended it meanwhile.
+					(lease) => lease.expiresAt <= this.#now(),
+				);
+				if (ended) expired++;
+			} catch (err) {
+				this.#logger.error({ err, stepRunId: row.step_run_id }, "could not expire lease");
+			}
+		}
+		return expired;
+	}
+
+	/** Ends a live lease and fails its step as retryable, in one transaction. */
+	async #endLeaseWithFailure(
+		stepRunId: string,
+		reason: "expired" | "revoked",
+		error: string,
+		shouldEnd: (lease: { expiresAt: Date }) => boolean,
+	): Promise<boolean> {
+		return this.#transaction(async (tx) => {
+			const [lease] = await tx.db
+				.select()
+				.from(jobLease)
+				.where(and(eq(jobLease.stepRunId, stepRunId), isNull(jobLease.endedAt)))
+				.for("update");
+			if (!lease || !shouldEnd(lease)) return false;
+			await this.#stepEventInTx(
+				tx,
+				stepRunId,
+				SYSTEM,
+				(): EngineEvent => ({ type: "step_failed", stepRunId, error, retryable: true }),
+				false,
+			);
+			await endLease(tx.db, lease.id, this.#now(), reason);
+			await this.#boss.complete(AGENT_TASK_QUEUE, lease.jobId, null, tx.queue);
+			const [target] = await tx.db
+				.select({ runId: stepRun.runId })
+				.from(stepRun)
+				.where(eq(stepRun.id, stepRunId));
+			if (target) {
+				await event(tx.db, target.runId, stepRunId, `step.lease_${reason}`, {
+					workerId: lease.workerId,
+				});
+			}
+			await audit(tx.db, SYSTEM, `job_lease.${reason}`, "step_run", stepRunId, {
+				workerId: lease.workerId,
+			});
+			return true;
+		});
+	}
+
+	/**
+	 * Locks the step's live lease and checks it belongs to this worker and has not run out.
+	 * An expired-but-unswept lease counts as lost: the sweep is about to requeue the step, and
+	 * accepting a late result would race it.
+	 */
+	async #liveLease(db: Db, stepRunId: string, workerId: string) {
+		const [lease] = await db
+			.select()
+			.from(jobLease)
+			.where(and(eq(jobLease.stepRunId, stepRunId), isNull(jobLease.endedAt)))
+			.for("update");
+		if (!lease || lease.workerId !== workerId || lease.expiresAt <= this.#now()) {
+			throw new LeaseLostError("no live lease for this worker on that step");
+		}
+		return lease;
+	}
+
+	/** Outside any transaction on purpose: it must not add a worker-row lock to lease paths. */
+	async #touchWorker(workerId: string): Promise<void> {
+		await this.#pool.query("update worker set last_heartbeat_at = $2 where id = $1", [
+			workerId,
+			this.#now(),
+		]);
+	}
+
 	/** Takes back what entering the step handed out: its queued job or its pending approval. */
 	async #withdrawStep(tx: Tx, def: WorkflowDefinition, current: CurrentStep): Promise<void> {
 		const step = def.steps[current.stepKey] as Step;
@@ -763,6 +1155,17 @@ export class WorkflowEngine {
 			client.release();
 		}
 	}
+}
+
+function requireOperator(actor: Actor, what: string): void {
+	if (actor.type !== "operator") throw new ForbiddenError(`${actor.type} actors cannot ${what}`);
+}
+
+function endLease(db: Db, leaseId: string, now: Date, reason: (typeof leaseEndReasons)[number]) {
+	return db
+		.update(jobLease)
+		.set({ endedAt: now, endReason: reason })
+		.where(eq(jobLease.id, leaseId));
 }
 
 function event(db: Db, runId: string, stepRunId: string | null, type: string, payload: object) {
