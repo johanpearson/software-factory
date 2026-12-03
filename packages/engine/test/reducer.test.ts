@@ -161,4 +161,49 @@ describe("decide", () => {
 			});
 		});
 	});
+
+	describe("step_paused", () => {
+		const paused = {
+			type: "step_paused",
+			stepRunId: "s1",
+			reason: "limit",
+			delaySeconds: 600,
+		} as const;
+
+		it("closes the attempt as paused and queues a new one after the delay", () => {
+			expect(decide(def, at("running", { stepKey: "build", status: "running" }), paused)).toEqual({
+				kind: "apply",
+				closeStep: { status: "paused", error: "limit" },
+				next: { kind: "enter", stepKey: "build", delaySeconds: 600, retry: true },
+			});
+		});
+
+		it("cancels a run that was already being cancelled", () => {
+			expect(
+				decide(def, at("cancelling", { stepKey: "build", status: "running" }), paused),
+			).toMatchObject({
+				closeStep: { status: "cancelled" },
+				next: { kind: "end", status: "cancelled" },
+			});
+		});
+
+		it("ignores a pause for a step that is not current", () => {
+			expect(
+				decide(def, at("running", { stepKey: "build", status: "running" }), {
+					...paused,
+					stepRunId: "other",
+				}),
+			).toMatchObject({ kind: "ignore" });
+		});
+
+		it("ignores a pause on an approval step", () => {
+			expect(
+				decide(
+					def,
+					at("waiting_approval", { stepKey: "gate", status: "waiting_approval" }),
+					paused,
+				),
+			).toMatchObject({ kind: "ignore" });
+		});
+	});
 });

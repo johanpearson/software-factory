@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-// Wire contracts between the API and the pull-based worker (issue #10, 02 §3).
+// Wire contracts between the API and the pull-based worker (issue #10, 02 Â§3).
 
 export const WORKER_TOKEN_PREFIX = "fwt_";
 
@@ -75,6 +75,27 @@ export const HeartbeatResponse = z.object({
 });
 export type HeartbeatResponse = z.infer<typeof HeartbeatResponse>;
 
+/**
+ * One agent session's usage, posted as a `usage` event. Subscription sessions carry a notional
+ * cost only (`costBasis: "list"`), never a billed one (domain model invariant 4).
+ */
+export const UsageReport = z.strictObject({
+	billingType: z.enum(["subscription", "metered"]),
+	provider: z.string().min(1),
+	runtimeProfile: z.string().min(1),
+	role: z.string().optional(),
+	model: z.string().optional(),
+	inputTokens: z.int().min(0),
+	outputTokens: z.int().min(0),
+	cacheReadTokens: z.int().min(0),
+	cacheWriteTokens: z.int().min(0),
+	estimatedCostUsd: z.number().min(0),
+	durationMs: z.int().min(0),
+	success: z.boolean(),
+	error: z.string().optional(),
+});
+export type UsageReport = z.infer<typeof UsageReport>;
+
 export const workerEventKinds = [
 	"agent_message",
 	"tool_call",
@@ -85,12 +106,22 @@ export const workerEventKinds = [
 
 const MAX_EVENT_DATA_BYTES = 64 * 1024;
 
-export const WorkerEvent = z.strictObject({
-	kind: z.enum(workerEventKinds),
-	data: z
-		.record(z.string(), z.unknown())
-		.refine((d) => JSON.stringify(d).length <= MAX_EVENT_DATA_BYTES, "event data too large"),
-});
+const FreeformData = z
+	.record(z.string(), z.unknown())
+	.refine((d) => JSON.stringify(d).length <= MAX_EVENT_DATA_BYTES, "event data too large");
+
+const logEvent = <K extends string>(kind: K) =>
+	z.strictObject({ kind: z.literal(kind), data: FreeformData });
+
+// `usage` is the one kind the engine reads, so its shape is checked here. The others are log
+// lines for the run's event stream.
+export const WorkerEvent = z.discriminatedUnion("kind", [
+	z.strictObject({ kind: z.literal("usage"), data: UsageReport }),
+	logEvent("agent_message"),
+	logEvent("tool_call"),
+	logEvent("command_output"),
+	logEvent("note"),
+]);
 export type WorkerEvent = z.infer<typeof WorkerEvent>;
 
 export const PostEventsRequest = z.strictObject({
@@ -112,6 +143,13 @@ export const JobResult = z.discriminatedUnion("status", [
 	}),
 	// The worker stopped because the heartbeat said `cancelRequested`.
 	z.strictObject({ status: z.literal("cancelled") }),
+	// The subscription's usage limit was hit. The engine requeues the step after `resumeAt`
+	// without spending a retry. Without a reset time it waits DEFAULT_PAUSE_SECONDS.
+	z.strictObject({
+		status: z.literal("paused"),
+		resumeAt: z.iso.datetime().optional(),
+		reason: z.string().min(1).max(500),
+	}),
 ]);
 export type JobResult = z.infer<typeof JobResult>;
 
@@ -121,23 +159,24 @@ export const CompleteJobResponse = z.object({
 });
 export type CompleteJobResponse = z.infer<typeof CompleteJobResponse>;
 
-/**
- * One agent session's usage, posted as a `usage` event. Subscription sessions carry a notional
- * cost only (`costBasis: "list"`), never a billed one (domain model invariant 4).
- */
-export const UsageReport = z.strictObject({
-	billingType: z.enum(["subscription", "metered"]),
-	provider: z.string().min(1),
-	runtimeProfile: z.string().min(1),
-	role: z.string().optional(),
-	model: z.string().optional(),
-	inputTokens: z.int().min(0),
-	outputTokens: z.int().min(0),
-	cacheReadTokens: z.int().min(0),
-	cacheWriteTokens: z.int().min(0),
-	estimatedCostUsd: z.number().min(0),
-	durationMs: z.int().min(0),
-	success: z.boolean(),
-	error: z.string().optional(),
+/** Pause bounds: a missing or absurd reset time must not park a step forever or spin it. */
+export const DEFAULT_PAUSE_SECONDS = 30 * 60;
+export const MIN_PAUSE_SECONDS = 60;
+export const MAX_PAUSE_SECONDS = 7 * 24 * 3600;
+
+// A session wants to use a tool its profile does not pre-approve (09 §2). The worker only asks;
+// the operator decides, and the worker reads the outcome back.
+export const ToolApprovalRequest = z.strictObject({
+	tool: z.string().min(1).max(100),
+	/** What the tool call would do, as the worker's own one-line summary. */
+	summary: z.string().min(1).max(1000),
+	risk: z.enum(["low", "medium", "high"]).default("medium"),
 });
-export type UsageReport = z.infer<typeof UsageReport>;
+export type ToolApprovalRequest = z.infer<typeof ToolApprovalRequest>;
+
+export const ToolApprovalStatus = z.object({
+	approvalId: z.uuid(),
+	status: z.string(),
+	decisionReason: z.string().nullable(),
+});
+export type ToolApprovalStatus = z.infer<typeof ToolApprovalStatus>;

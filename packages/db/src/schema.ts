@@ -45,6 +45,8 @@ export const stepStatuses = [
 	"succeeded",
 	"failed",
 	"cancelled",
+	// Stopped by a usage limit; the engine queues a fresh attempt. Not a failure.
+	"paused",
 ] as const;
 
 // docs/phase-0/07-lifecycle-and-approvals.md §4
@@ -74,7 +76,14 @@ export const approvalStatuses = [
 export const riskLevels = ["low", "medium", "high"] as const;
 export const actorTypes = ["operator", "worker", "system"] as const;
 export const billingTypes = ["subscription", "metered"] as const;
-export const leaseEndReasons = ["completed", "failed", "expired", "cancelled", "revoked"] as const;
+export const leaseEndReasons = [
+	"completed",
+	"failed",
+	"expired",
+	"cancelled",
+	"revoked",
+	"paused",
+] as const;
 
 // Workflow definitions are data (docs/spikes/2026-12-02-dbos-vs-own-engine.md). A row is
 // immutable once a run references it; a changed definition is a new version.

@@ -3,6 +3,7 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Actor, LeaseLostError, WorkflowEngine } from "../src/index.ts";
 import {
+	agentJob,
 	appRoleUrl,
 	currentStep,
 	draftReviewDefinition,
@@ -62,6 +63,22 @@ async function leaseFor(workerId: string, runId: string) {
 		return job?.runId === runId ? job : undefined;
 	});
 }
+
+const usageReport = (over: Record<string, unknown> = {}) => ({
+	billingType: "subscription" as const,
+	provider: "anthropic",
+	runtimeProfile: "claude-code/subscription",
+	role: "product_manager",
+	model: "claude-haiku",
+	inputTokens: 5,
+	outputTokens: 7,
+	cacheReadTokens: 2,
+	cacheWriteTokens: 1,
+	estimatedCostUsd: 0.015,
+	durationMs: 900,
+	success: true,
+	...over,
+});
 
 const asWorker = (workerId: string): Actor => ({ type: "worker", id: workerId });
 
@@ -156,7 +173,7 @@ describe("leasing", () => {
 		const job = await leaseFor(workerId, runId);
 		await engine.recordWorkerEvents(job.stepRunId, workerId, [
 			{ kind: "agent_message", data: { text: "hello" } },
-			{ kind: "usage", data: { inputTokens: 5 } },
+			{ kind: "usage", data: usageReport() },
 		]);
 		const types = await eventTypes(db, runId);
 		expect(types).toContain("worker.agent_message");
@@ -317,5 +334,197 @@ describe("concurrent lease paths", () => {
 			);
 			expect(rows[0]).toEqual({ live: "0" });
 		}
+	});
+});
+
+describe("usage records", () => {
+	it("stores a subscription session with a notional cost and no billed cost", async () => {
+		const { workerId } = await enrolWorker();
+		const { runId } = await queuedRun();
+		const job = await leaseFor(workerId, runId);
+		await engine.recordWorkerEvents(job.stepRunId, workerId, [
+			{ kind: "usage", data: usageReport() },
+		]);
+		const { rows } = await db.query("select * from usage_record where step_run_id = $1", [
+			job.stepRunId,
+		]);
+		expect(rows).toHaveLength(1);
+		expect(rows[0]).toMatchObject({
+			run_id: runId,
+			worker_id: workerId,
+			billing_type: "subscription",
+			runtime_profile: "claude-code/subscription",
+			input_tokens: 5,
+			cache_write_tokens: 1,
+			estimated_cost: "0.015000",
+			billed_cost: null,
+			success: true,
+		});
+	});
+
+	it("writes no usage row when the batch is rejected", async () => {
+		const { workerId } = await enrolWorker();
+		const { runId } = await queuedRun();
+		const job = await leaseFor(workerId, runId);
+		await expect(
+			engine.recordWorkerEvents(job.stepRunId, "00000000-0000-4000-8000-000000000000", [
+				{ kind: "usage", data: usageReport() },
+			]),
+		).rejects.toBeInstanceOf(LeaseLostError);
+		const { rows } = await db.query("select 1 from usage_record where step_run_id = $1", [
+			job.stepRunId,
+		]);
+		expect(rows).toHaveLength(0);
+	});
+});
+
+describe("paused jobs", () => {
+	it("requeues the step after the reset time without using a retry", async () => {
+		const { workerId } = await enrolWorker();
+		const { runId } = await queuedRun();
+		const first = await leaseFor(workerId, runId);
+
+		const resumeAt = new Date(clockMs + 2 * 3600_000).toISOString();
+		expect(
+			await engine.finishJob(first.stepRunId, workerId, {
+				status: "paused",
+				resumeAt,
+				reason: "Pro usage limit reached",
+			}),
+		).toEqual({ applied: true });
+
+		const [paused, next] = await steps(db, runId);
+		expect(paused).toMatchObject({ attempt: 1, status: "paused" });
+		expect(next).toMatchObject({ step_key: "draft", attempt: 2, status: "queued" });
+		const { rows: leases } = await db.query(
+			"select end_reason from job_lease where step_run_id = $1",
+			[first.stepRunId],
+		);
+		expect(leases[0]).toMatchObject({ end_reason: "paused" });
+		const job = await agentJob(db, next?.id as string);
+		const waitSeconds = ((job?.start_after.getTime() ?? 0) - Date.now()) / 1000;
+		expect(waitSeconds).toBeGreaterThan(2 * 3600 - 60);
+		expect(waitSeconds).toBeLessThan(2 * 3600 + 60);
+		expect((await runRow(db, runId)).status).toBe("running");
+
+		// The retry budget (max 1) is intact: a failure after the pause still gets its retry.
+		await db.query("update pgboss.job set start_after = now() where id = $1", [next?.id]);
+		const second = await leaseFor(workerId, runId);
+		await engine.finishJob(second.stepRunId, workerId, {
+			status: "failed",
+			error: "boom",
+			retryable: true,
+		});
+		const attempts = await steps(db, runId);
+		expect(attempts.map((a) => a.status)).toEqual(["paused", "failed", "queued"]);
+		expect((await runRow(db, runId)).status).toBe("running");
+	});
+
+	it("waits at least a minute when the reset time is already past", async () => {
+		const { workerId } = await enrolWorker();
+		const { runId } = await queuedRun();
+		const job = await leaseFor(workerId, runId);
+		await engine.finishJob(job.stepRunId, workerId, {
+			status: "paused",
+			resumeAt: new Date(clockMs - 3600_000).toISOString(),
+			reason: "limit",
+		});
+		const [, next] = await steps(db, runId);
+		const queued = await agentJob(db, next?.id as string);
+		expect((queued?.start_after.getTime() ?? 0) - Date.now()).toBeGreaterThan(30_000);
+	});
+
+	it("ends a cancelling run instead of requeueing", async () => {
+		const { workerId } = await enrolWorker();
+		const { runId } = await queuedRun();
+		const job = await leaseFor(workerId, runId);
+		await engine.cancelRun(runId, "stop", operator);
+		await engine.finishJob(job.stepRunId, workerId, { status: "paused", reason: "limit" });
+		expect((await runRow(db, runId)).status).toBe("cancelled");
+		expect((await steps(db, runId)).map((s) => s.status)).toEqual(["cancelled"]);
+	});
+});
+
+describe("tool approvals", () => {
+	const request = {
+		tool: "WebFetch",
+		summary: "fetch https://example.com",
+		risk: "medium" as const,
+	};
+
+	it("creates a pending sensitive_permission approval tied to the run and audited", async () => {
+		const { workerId } = await enrolWorker();
+		const { runId } = await queuedRun();
+		const job = await leaseFor(workerId, runId);
+		const status = await engine.requestToolApproval(job.stepRunId, workerId, request);
+		expect(status).toMatchObject({ status: "pending", decisionReason: null });
+
+		const { rows } = await db.query("select * from approval where id = $1", [status.approvalId]);
+		expect(rows[0]).toMatchObject({
+			kind: "sensitive_permission",
+			run_id: runId,
+			step_run_id: null,
+			status: "pending",
+		});
+		const { rows: audits } = await db.query(
+			"select actor_type from audit_event where subject_id = $1 and action = 'approval.requested'",
+			[status.approvalId],
+		);
+		expect(audits).toEqual([{ actor_type: "worker" }]);
+		expect(await eventTypes(db, runId)).toContain("approval.requested");
+	});
+
+	it("shows the operator's decision to the requesting step, and the step keeps running", async () => {
+		const { workerId } = await enrolWorker();
+		const { runId } = await queuedRun();
+		const job = await leaseFor(workerId, runId);
+		const { approvalId } = await engine.requestToolApproval(job.stepRunId, workerId, request);
+		await engine.decideApproval(approvalId, { decision: "approved", reason: "fine" }, operator);
+		expect(await engine.getToolApproval(job.stepRunId, workerId, approvalId)).toEqual({
+			approvalId,
+			status: "approved",
+			decisionReason: "fine",
+		});
+		expect((await currentStep(db, runId)).status).toBe("running");
+	});
+
+	it("refuses a worker that does not hold the lease, and approvals from other steps", async () => {
+		const { workerId } = await enrolWorker();
+		const other = await enrolWorker("other");
+		const { runId } = await queuedRun();
+		const job = await leaseFor(workerId, runId);
+		await expect(
+			engine.requestToolApproval(job.stepRunId, other.workerId, request),
+		).rejects.toBeInstanceOf(LeaseLostError);
+
+		const run2 = await queuedRun();
+		const job2 = await leaseFor(workerId, run2.runId);
+		const { approvalId } = await engine.requestToolApproval(job2.stepRunId, workerId, request);
+		await expect(engine.getToolApproval(job.stepRunId, workerId, approvalId)).rejects.toThrow(
+			/no approval/,
+		);
+	});
+
+	it("cancels the pending request when the step ends", async () => {
+		const { workerId } = await enrolWorker();
+		const { runId } = await queuedRun();
+		const job = await leaseFor(workerId, runId);
+		const { approvalId } = await engine.requestToolApproval(job.stepRunId, workerId, request);
+		await engine.finishJob(job.stepRunId, workerId, { status: "completed", outcome: "done" });
+		const { rows } = await db.query("select status from approval where id = $1", [approvalId]);
+		expect(rows[0]).toMatchObject({ status: "cancelled" });
+	});
+
+	it("reports an unanswered request as expired once its time is up", async () => {
+		const { workerId } = await enrolWorker();
+		const { runId } = await queuedRun();
+		const job = await leaseFor(workerId, runId);
+		const { approvalId } = await engine.requestToolApproval(job.stepRunId, workerId, request);
+		await db.query("update approval set expires_at = now() - interval '1 second' where id = $1", [
+			approvalId,
+		]);
+		expect((await engine.getToolApproval(job.stepRunId, workerId, approvalId)).status).toBe(
+			"expired",
+		);
 	});
 });
