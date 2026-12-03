@@ -20,6 +20,6 @@ describe("loadConfig", () => {
 	});
 
 	it("defaults to localhost on port 4000", () => {
-		expect(loadConfig({})).toEqual({ API_PORT: 4000, API_HOST: "127.0.0.1" });
+		expect(loadConfig({})).toEqual({ API_PORT: 4000, API_HOST: "127.0.0.1", LOG_LEVEL: "info" });
 	});
 });

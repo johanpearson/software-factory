@@ -1,6 +1,6 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { JobLease, JobResult, WorkerEvent } from "@factory/contracts";
-import pino from "pino";
+import { createLogger, Redactor } from "@factory/secrets";
 import { describe, expect, it } from "vitest";
 import { LeaseLostError, type WorkerApi } from "../api-client.ts";
 import { type RunJobDeps, runJob } from "./run-job.ts";
@@ -77,7 +77,7 @@ function harness(messages: unknown[], api: Partial<WorkerApi> = {}) {
 		workerEnv: { PATH: "/usr/bin", HOME: "/home/op" },
 		repoDir: "/home/op/repo",
 		workspacesRoot: "/home/op/factory/workspaces",
-		log: pino({ level: "silent" }),
+		log: createLogger({ name: "test", redactor: new Redactor(), level: "silent" }),
 		prepareWorktree: async ({ runId, workspacesRoot }) => ({
 			path: `${workspacesRoot}/${runId}`,
 			branch: `factory/run-${runId}`,

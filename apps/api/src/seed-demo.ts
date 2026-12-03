@@ -5,7 +5,7 @@
 //   pnpm --filter @factory/api seed:demo agent    an agent writes and commits a file, then waits
 //                                                 at an approval (needs the worker, issue #14)
 import { WorkflowEngine } from "@factory/engine";
-import { loadConfig } from "./config.ts";
+import { bootstrap } from "./bootstrap.ts";
 
 const approvalOnly = {
 	key: "demo.approval",
@@ -82,8 +82,7 @@ const agentSlow = {
 	},
 } as const;
 
-const config = loadConfig(process.env);
-if (!config.APP_DATABASE_URL) throw new Error("APP_DATABASE_URL is required");
+const databaseUrl = await bootstrap(process.env).secrets.require("APP_DATABASE_URL");
 
 const definition =
 	process.argv[2] === "agent-slow"
@@ -91,7 +90,7 @@ const definition =
 		: process.argv[2] === "agent"
 			? agentThenApproval
 			: approvalOnly;
-const engine = new WorkflowEngine({ connectionString: config.APP_DATABASE_URL });
+const engine = new WorkflowEngine({ connectionString: databaseUrl });
 await engine.start();
 try {
 	const actor = { type: "system", id: "seed-demo" } as const;

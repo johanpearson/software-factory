@@ -2,7 +2,7 @@ import { readdirSync } from "node:fs";
 import { posix } from "node:path";
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { AgentTaskStep, type JobLease, type JobResult } from "@factory/contracts";
-import type { Logger } from "pino";
+import type { Logger } from "@factory/secrets";
 import { LeaseLostError, type WorkerApi } from "../api-client.ts";
 import { createApprovalGate } from "./approval-gate.ts";
 import { EventSink } from "./event-sink.ts";

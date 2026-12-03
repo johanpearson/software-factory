@@ -1,22 +1,25 @@
 import { z } from "zod";
 import { isPasswordHash, isTotpSecret } from "./auth/index.ts";
 
+/** Non-secret settings only. Secrets come from the resolver in @factory/secrets. */
 const Config = z.object({
 	API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
 	// Localhost only until hosting is decided (ADR 0003).
 	API_HOST: z.enum(["127.0.0.1", "localhost", "::1"]).default("127.0.0.1"),
-	// The app role (factory_app), never the owner role that runs migrations.
-	APP_DATABASE_URL: z.url().optional(),
-	// Operator credentials (ADR 0003). Generate with `pnpm --filter @factory/api auth:setup`.
-	// Both are secrets: keep them in .env, never in git or logs.
-	OPERATOR_PASSWORD_HASH: z
-		.string()
-		.refine(isPasswordHash, "not a hash from auth:setup")
-		.optional(),
-	OPERATOR_TOTP_SECRET: z.string().refine(isTotpSecret, "not a base32 secret").optional(),
+	LOG_LEVEL: z.enum(["trace", "debug", "info", "warn", "error", "fatal", "silent"]).default("info"),
+	// A dotenv file outside the repo that holds secrets (06 §3). Optional: the environment also works.
+	FACTORY_SECRETS_FILE: z.string().min(1).optional(),
 });
 export type Config = z.infer<typeof Config>;
 
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
 	return Config.parse(env);
 }
+
+// Format checks for secrets the resolver returns. Run them at the point of use.
+export const operatorPasswordHash = z
+	.string()
+	.refine(isPasswordHash, "OPERATOR_PASSWORD_HASH is not a hash from auth:setup");
+export const operatorTotpSecret = z
+	.string()
+	.refine(isTotpSecret, "OPERATOR_TOTP_SECRET is not a base32 secret");

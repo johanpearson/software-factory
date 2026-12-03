@@ -2,12 +2,11 @@
 // already trusted with the database credentials in .env: `pnpm --filter @factory/api worker:code`.
 // The engine writes the audit event, so this path leaves the same trail as the HTTP route.
 import { WorkflowEngine } from "@factory/engine";
-import { loadConfig } from "./config.ts";
+import { bootstrap } from "./bootstrap.ts";
 
-const config = loadConfig(process.env);
-if (!config.APP_DATABASE_URL) throw new Error("APP_DATABASE_URL is required");
+const databaseUrl = await bootstrap(process.env).secrets.require("APP_DATABASE_URL");
 
-const engine = new WorkflowEngine({ connectionString: config.APP_DATABASE_URL });
+const engine = new WorkflowEngine({ connectionString: databaseUrl });
 await engine.start();
 try {
 	const { code, expiresAt } = await engine.createEnrolmentCode({
