@@ -13,11 +13,13 @@ import type {
 	HeartbeatResponse,
 	JobLease,
 	JobResult,
+	Overview,
 	RunDetail,
 	RunSummary,
 	Step,
 	ToolApprovalRequest,
 	ToolApprovalStatus,
+	UsageSummary,
 	WorkerEvent,
 	WorkerView,
 	WorkflowDefinition,
@@ -62,6 +64,7 @@ import {
 	type StepStatus,
 } from "./reducer.ts";
 import { loadRunDetail, loadRuns } from "./runs.ts";
+import { loadOverview, loadUsageSummary } from "./usage.ts";
 import {
 	DEFAULT_ENROLMENT_TTL_SECONDS,
 	enrol,
@@ -379,6 +382,14 @@ export class WorkflowEngine {
 				limit: filter.limit ?? 50,
 			}),
 		);
+	}
+
+	async getUsageSummary(range: { from?: string; to?: string } = {}): Promise<UsageSummary> {
+		return this.#read((db) => loadUsageSummary(db, range, this.#now()));
+	}
+
+	async getOverview(): Promise<Overview> {
+		return this.#read((db) => loadOverview(db, this.#now()));
 	}
 
 	async getRun(runId: string): Promise<RunDetail> {

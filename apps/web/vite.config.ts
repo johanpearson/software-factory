@@ -10,7 +10,8 @@ export default defineConfig({
 		port: 5173,
 		proxy: {
 			"/api": {
-				target: "http://127.0.0.1:4000",
+				// The e2e run points this at its own API; the dev default is 4000.
+				target: `http://127.0.0.1:${process.env.E2E_API_PORT ?? "4000"}`,
 				rewrite: (path) => path.replace(/^\/api/, ""),
 			},
 		},

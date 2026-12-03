@@ -8,7 +8,11 @@ test("operator signs in, finds the run, approves it with a reason", async ({ pag
 	await page.getByLabel("Authenticator code").fill(currentTotp());
 	await page.getByRole("button", { name: "Sign in" }).click();
 
+	// The overview is the landing page and says an approval is waiting.
+	await expect(page.getByRole("link", { name: "1 pending approval" })).toBeVisible();
+
 	// The seeded run waits at its approval.
+	await page.getByRole("link", { name: "Runs" }).click();
 	await expect(page.getByRole("link", { name: "e2e.brief v1" })).toBeVisible();
 	await expect(page.getByRole("cell", { name: "waiting_approval" })).toBeVisible();
 

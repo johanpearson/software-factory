@@ -2,15 +2,17 @@ import { describe, expect, it } from "vitest";
 import { parseRoute } from "./route.ts";
 
 describe("parseRoute", () => {
-	it("defaults to the run list", () => {
-		expect(parseRoute("")).toEqual({ kind: "runs" });
-		expect(parseRoute("#/")).toEqual({ kind: "runs" });
-		expect(parseRoute("#/runs")).toEqual({ kind: "runs" });
+	it("defaults to the overview", () => {
+		expect(parseRoute("")).toEqual({ kind: "overview" });
+		expect(parseRoute("#/")).toEqual({ kind: "overview" });
+		expect(parseRoute("#/overview")).toEqual({ kind: "overview" });
 	});
 
-	it("reads a run id and the inbox", () => {
+	it("reads the run list, a run id, the inbox and usage", () => {
+		expect(parseRoute("#/runs")).toEqual({ kind: "runs" });
 		expect(parseRoute("#/runs/abc")).toEqual({ kind: "run", id: "abc" });
 		expect(parseRoute("#/approvals")).toEqual({ kind: "approvals" });
+		expect(parseRoute("#/usage")).toEqual({ kind: "usage" });
 	});
 
 	it("does not guess at anything else", () => {
