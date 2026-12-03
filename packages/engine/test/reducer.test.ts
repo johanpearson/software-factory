@@ -1,0 +1,164 @@
+import { describe, expect, it } from "vitest";
+import { parseDefinition } from "../src/definition.ts";
+import { type CurrentStep, decide, InvalidEventError, type RunState } from "../src/reducer.ts";
+
+type CurrentStepInput = Pick<CurrentStep, "stepKey" | "status"> & Partial<CurrentStep>;
+
+const def = parseDefinition({
+	key: "test.reducer",
+	version: 1,
+	start: "build",
+	steps: {
+		build: {
+			type: "agent_task",
+			role: "developer",
+			instructions: "Build it.",
+			outcomes: ["done", "blocked"],
+			retry: { max: 2, backoffSeconds: 10 },
+			next: [{ when: { outcome: "blocked" }, to: "$fail" }, { to: "gate" }],
+		},
+		gate: {
+			type: "approval",
+			kind: "stage_gate",
+			risk: "low",
+			requestedAction: "Approve",
+			reason: "Gate",
+			next: [
+				{ when: { outcome: "approved" }, to: "$succeed" },
+				{ when: { outcome: "changes_requested" }, to: "build" },
+				{ to: "$fail" },
+			],
+		},
+	},
+});
+
+const at = (status: RunState["status"], current: CurrentStepInput | null = null): RunState => ({
+	status,
+	current: current && { id: "s1", attempt: 1, priorFailures: 0, ...current },
+});
+
+describe("decide", () => {
+	it("enters the start step", () => {
+		expect(decide(def, at("pending"), { type: "start" })).toEqual({
+			kind: "apply",
+			next: { kind: "enter", stepKey: "build", delaySeconds: 0, retry: false },
+		});
+	});
+
+	it("follows the first matching transition", () => {
+		const running = at("running", { stepKey: "build", status: "queued" });
+		const blocked = { type: "step_completed", stepRunId: "s1", outcome: "blocked" } as const;
+		const done = { type: "step_completed", stepRunId: "s1", outcome: "done" } as const;
+		expect(decide(def, running, blocked)).toMatchObject({
+			next: { kind: "end", status: "failed" },
+		});
+		expect(decide(def, running, done)).toMatchObject({
+			closeStep: { status: "succeeded" },
+			next: { kind: "enter", stepKey: "gate" },
+		});
+	});
+
+	it("routes approval decisions, including rework", () => {
+		const waiting = at("waiting_approval", { stepKey: "gate", status: "waiting_approval" });
+		const outcome = (o: string) =>
+			decide(def, waiting, { type: "step_completed", stepRunId: "s1", outcome: o });
+		expect(outcome("approved")).toMatchObject({ next: { kind: "end", status: "succeeded" } });
+		expect(outcome("changes_requested")).toMatchObject({
+			next: { kind: "enter", stepKey: "build" },
+		});
+		expect(outcome("rejected")).toMatchObject({ next: { kind: "end", status: "failed" } });
+	});
+
+	it("refuses outcomes the step does not declare", () => {
+		const running = at("running", { stepKey: "build", status: "running" });
+		expect(() =>
+			decide(def, running, { type: "step_completed", stepRunId: "s1", outcome: "approved" }),
+		).toThrow(InvalidEventError);
+	});
+
+	it("retries with exponential backoff, then fails the run", () => {
+		const failed = (priorFailures: number) =>
+			decide(def, at("running", { stepKey: "build", status: "running", priorFailures }), {
+				type: "step_failed",
+				stepRunId: "s1",
+				error: "boom",
+				retryable: true,
+			});
+		expect(failed(0)).toMatchObject({
+			next: { kind: "enter", stepKey: "build", delaySeconds: 10, retry: true },
+		});
+		expect(failed(1)).toMatchObject({ next: { kind: "enter", delaySeconds: 20 } });
+		expect(failed(2)).toMatchObject({
+			closeStep: { status: "failed" },
+			next: { kind: "end", status: "failed", error: expect.stringContaining("after 3 attempt(s)") },
+		});
+	});
+
+	it("does not retry non-retryable failures", () => {
+		const running = at("running", { stepKey: "build", status: "running" });
+		expect(
+			decide(def, running, {
+				type: "step_failed",
+				stepRunId: "s1",
+				error: "bad input",
+				retryable: false,
+			}),
+		).toMatchObject({ next: { kind: "end", status: "failed" } });
+	});
+
+	it("treats a passed deadline as a retryable failure", () => {
+		const running = at("running", { stepKey: "build", status: "running" });
+		expect(decide(def, running, { type: "deadline_reached", stepRunId: "s1" })).toMatchObject({
+			closeStep: { status: "failed", error: expect.stringContaining("deadline") },
+			next: { kind: "enter", retry: true },
+		});
+	});
+
+	it("ignores events for anything but the live step", () => {
+		const running = at("running", { stepKey: "build", status: "running" });
+		const stale = { type: "step_completed", stepRunId: "old", outcome: "done" } as const;
+		expect(decide(def, running, stale)).toMatchObject({ kind: "ignore" });
+		const closed = at("running", { stepKey: "build", status: "succeeded" });
+		expect(decide(def, closed, { ...stale, stepRunId: "s1" })).toMatchObject({ kind: "ignore" });
+		expect(decide(def, at("succeeded"), { type: "cancel_requested", reason: "x" })).toMatchObject({
+			kind: "ignore",
+		});
+	});
+
+	describe("cancel", () => {
+		const cancel = { type: "cancel_requested", reason: "operator" } as const;
+
+		it("cancels at once when no worker holds the step", () => {
+			for (const status of ["queued", "waiting_approval"] as const) {
+				expect(decide(def, at("running", { stepKey: "build", status }), cancel)).toMatchObject({
+					closeStep: { status: "cancelled" },
+					next: { kind: "end", status: "cancelled" },
+				});
+			}
+		});
+
+		it("waits for the worker when it holds the step", () => {
+			const running = at("running", { stepKey: "build", status: "running" });
+			expect(decide(def, running, cancel)).toEqual({ kind: "apply", next: { kind: "cancelling" } });
+			const cancelling = at("cancelling", { stepKey: "build", status: "running" });
+			expect(decide(def, cancelling, cancel)).toMatchObject({ kind: "ignore" });
+			for (const event of [
+				{ type: "cancel_acknowledged", stepRunId: "s1" },
+				{ type: "deadline_reached", stepRunId: "s1" },
+				{ type: "step_completed", stepRunId: "s1", outcome: "done" },
+				{ type: "step_failed", stepRunId: "s1", error: "aborted", retryable: true },
+			] as const) {
+				expect(decide(def, cancelling, event)).toMatchObject({
+					next: { kind: "end", status: "cancelled" },
+				});
+			}
+		});
+
+		it("ignores a cancel acknowledgement nobody asked for", () => {
+			const running = at("running", { stepKey: "build", status: "running" });
+			expect(decide(def, running, { type: "cancel_acknowledged", stepRunId: "s1" })).toMatchObject({
+				kind: "ignore",
+			});
+		});
+	});
+});

@@ -30,6 +30,8 @@ export const runStatuses = [
 	"pending",
 	"running",
 	"waiting_approval",
+	// Cancel requested; waiting for the worker to stop the active step (cooperative cancel).
+	"cancelling",
 	"succeeded",
 	"failed",
 	"cancelled",
@@ -65,6 +67,8 @@ export const approvalStatuses = [
 	// The referenced artefacts changed after the request; a new approval is requested.
 	"invalidated",
 	"expired",
+	// The run was cancelled while the approval was pending; nobody decided.
+	"cancelled",
 ] as const;
 
 export const riskLevels = ["low", "medium", "high"] as const;

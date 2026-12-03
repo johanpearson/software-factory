@@ -12,3 +12,4 @@ Format: context → decision → consequences. An ADR is never edited after acce
 | [0006](0006-metered-providers-off-by-default.md) | Metered AI providers off by default, budget-gated | Accepted | 2026-12-02 |
 | [0007](0007-artefacts-in-git.md) | Lifecycle artefacts live in git; approvals bind to content | Accepted | 2026-12-02 |
 | [0008](0008-worker-in-wsl2.md) | Execution worker runs in WSL2 | Accepted | 2026-12-02 |
+| [0009](0009-own-workflow-engine-definitions-as-data.md) | Own workflow engine; definitions as data | Accepted | 2026-12-03 |

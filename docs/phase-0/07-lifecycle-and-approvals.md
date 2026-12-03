@@ -4,7 +4,7 @@
 
 ### Concepts
 
-- **Workflow definition**: TypeScript code (versioned, hashed) that declares steps and transitions. Definitions are code, not a UI-built graph. They are reviewed like any other change, and agents can write them.
+- **Workflow definition**: data (a Zod-validated step graph, versioned and hashed) that declares steps and transitions; see [ADR 0009](../decisions/0009-own-workflow-engine-definitions-as-data.md). Definitions are not a UI-built graph. They are reviewed like any other change, and agents can write them.
 - **Step types:**
 
   | Step type | Meaning |
