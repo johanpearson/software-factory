@@ -7,17 +7,38 @@ import {
 } from "@factory/engine";
 import Fastify, { type FastifyInstance } from "fastify";
 import { ZodError } from "zod";
+import { type ApprovalsDeps, registerApprovalRoutes } from "./approvals-routes.ts";
 import {
-	type ApprovalsDeps,
-	registerApprovalRoutes,
+	type AuthModule,
+	CsrfError,
+	installAuthGuard,
 	UnauthenticatedError,
-} from "./approvals-routes.ts";
+} from "./auth/index.ts";
 
-export interface AppDeps extends ApprovalsDeps {}
+export interface RouteSummary {
+	method: string;
+	url: string;
+}
 
-/** Without `deps` only /health is served; domain routes need an engine and an actor resolver. */
+declare module "fastify" {
+	interface FastifyInstance {
+		routes: readonly RouteSummary[];
+	}
+}
+
+export interface AppDeps extends ApprovalsDeps {
+	auth: AuthModule;
+}
+
+/** Without `deps` only /health is served; domain routes need an engine and an auth module. */
 export function buildApp(deps?: AppDeps): FastifyInstance {
-	const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "info" } });
+	const app = Fastify({
+		logger: {
+			level: process.env.LOG_LEVEL ?? "info",
+			// Defence in depth: the default serialisers omit these, but a later one must not leak them.
+			redact: ["req.headers.cookie", "req.headers.authorization", "res.headers['set-cookie']"],
+		},
+	});
 
 	app.setErrorHandler((error, _request, reply) => {
 		if (error instanceof ZodError) {
@@ -25,6 +46,9 @@ export function buildApp(deps?: AppDeps): FastifyInstance {
 		}
 		if (error instanceof UnauthenticatedError) {
 			return reply.code(401).send({ error: "unauthenticated" });
+		}
+		if (error instanceof CsrfError) {
+			return reply.code(403).send({ error: "csrf" });
 		}
 		if (error instanceof ForbiddenError) {
 			return reply.code(403).send({ error: "forbidden", message: error.message });
@@ -40,8 +64,25 @@ export function buildApp(deps?: AppDeps): FastifyInstance {
 		return reply.code(500).send({ error: "internal" });
 	});
 
-	app.get("/health", async (): Promise<HealthResponse> => ({ status: "ok", service: "api" }));
+	// Lets tests prove that every mutating route is covered by the audit check.
+	const routes: RouteSummary[] = [];
+	app.addHook("onRoute", (route) => {
+		for (const method of [route.method].flat()) routes.push({ method, url: route.url });
+	});
+	app.decorate("routes", routes);
 
-	if (deps) registerApprovalRoutes(app, deps);
+	// Default-deny guard first, so it covers every route registered below.
+	if (deps) installAuthGuard(app, deps.auth.authenticate);
+
+	app.get(
+		"/health",
+		{ config: { public: true } },
+		async (): Promise<HealthResponse> => ({ status: "ok", service: "api" }),
+	);
+
+	if (deps) {
+		deps.auth.registerRoutes(app);
+		registerApprovalRoutes(app, deps);
+	}
 	return app;
 }
