@@ -31,6 +31,16 @@ A fresh database has no runs. Run `pnpm --filter @factory/api seed:demo`. It sta
 
 The page refreshes itself every 5 seconds. *Sign out* ends the session.
 
+## Run the automated test beside your dev servers
+
+`pnpm e2e` starts its own API, database and dashboard on ports 4000 and 5173. If your dev servers already use those ports, the test refuses to start. Give it other ports for that one run. In PowerShell:
+
+```powershell
+$env:E2E_API_PORT = "4100"; $env:E2E_WEB_PORT = "5273"; pnpm e2e
+```
+
+Any two free ports work. The variables last only for that PowerShell window, and nothing goes in `.env`. CI uses the defaults.
+
 ## If something fails
 
 | Symptom | Cause |
