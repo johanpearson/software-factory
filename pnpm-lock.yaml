@@ -26,6 +26,12 @@ importers:
       '@factory/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@factory/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@factory/engine':
+        specifier: workspace:*
+        version: link:../../packages/engine
       fastify:
         specifier: ^5.12.8
         version: 5.12.8
@@ -33,6 +39,15 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@testcontainers/postgresql':
+        specifier: ^12.2.2
+        version: 12.2.2(bare-buffer@3.7.4)
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
       tsx:
         specifier: ^4.23.15
         version: 4.23.15

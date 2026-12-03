@@ -119,3 +119,19 @@ export async function waitFor<T>(
 		await new Promise((r) => setTimeout(r, intervalMs));
 	}
 }
+
+/** Decides the pending approval of a run's current step, the way the operator does. */
+export async function decideCurrent(
+	engine: WorkflowEngine,
+	db: pg.Client,
+	runId: string,
+	decision: "approved" | "rejected" | "changes_requested",
+) {
+	const step = await currentStep(db, runId);
+	const { rows } = await db.query<{ id: string }>(
+		"select id from approval where step_run_id = $1 and status = 'pending'",
+		[step.id],
+	);
+	if (!rows[0]) throw new Error(`no pending approval for run ${runId}`);
+	return engine.decideApproval(rows[0].id, { decision, reason: "test" }, operator);
+}

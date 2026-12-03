@@ -1,0 +1,103 @@
+// Approval persistence helpers. The engine owns the transactions (it must hold the run lock
+// while an approval decision resumes the run), so these take an open `Db` and never start one.
+import type { ApprovalView, ArtefactRef } from "@factory/contracts";
+import { approval, approvalArtefact, artefact, type schema } from "@factory/db";
+import { and, desc, eq, type SQL } from "drizzle-orm";
+import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+
+type Db = NodePgDatabase<typeof schema>;
+
+/**
+ * Looks up what a bound artefact is *now*. Content lives in git (ADR 0007), so the engine
+ * cannot read it; the host supplies this. Returns null when the path no longer exists.
+ */
+export interface ArtefactResolver {
+	current(ref: {
+		repo: string;
+		path: string;
+	}): Promise<{ commitSha: string; contentHash: string } | null>;
+}
+
+/** The actor may not perform this action, whatever the input. */
+export class ForbiddenError extends Error {
+	override name = "ForbiddenError";
+}
+
+/** The approval is bound to artefacts but the content cannot be checked, so it cannot be decided. */
+export class ArtefactVerificationError extends Error {
+	override name = "ArtefactVerificationError";
+}
+
+export async function bindArtefacts(db: Db, approvalId: string, refs: ArtefactRef[]) {
+	for (const ref of refs) {
+		const inserted = await db
+			.insert(artefact)
+			.values(ref)
+			.onConflictDoNothing()
+			.returning({ id: artefact.id });
+		let artefactId = inserted[0]?.id;
+		if (!artefactId) {
+			const [existing] = await db
+				.select({ id: artefact.id, contentHash: artefact.contentHash })
+				.from(artefact)
+				.where(
+					and(
+						eq(artefact.repo, ref.repo),
+						eq(artefact.path, ref.path),
+						eq(artefact.commitSha, ref.commitSha),
+					),
+				);
+			// One commit has one content; a different hash means the caller is wrong or lying.
+			if (!existing || existing.contentHash !== ref.contentHash) {
+				throw new ArtefactVerificationError(
+					`${ref.repo}:${ref.path}@${ref.commitSha} is already recorded with a different content hash`,
+				);
+			}
+			artefactId = existing.id;
+		}
+		await db.insert(approvalArtefact).values({ approvalId, artefactId }).onConflictDoNothing();
+	}
+}
+
+export async function boundArtefacts(db: Db, approvalId: string): Promise<ArtefactRef[]> {
+	return db
+		.select({
+			type: artefact.type,
+			repo: artefact.repo,
+			path: artefact.path,
+			commitSha: artefact.commitSha,
+			contentHash: artefact.contentHash,
+		})
+		.from(approvalArtefact)
+		.innerJoin(artefact, eq(artefact.id, approvalArtefact.artefactId))
+		.where(eq(approvalArtefact.approvalId, approvalId))
+		.orderBy(artefact.repo, artefact.path);
+}
+
+export async function loadApprovals(db: Db, where?: SQL): Promise<ApprovalView[]> {
+	const rows = await db
+		.select()
+		.from(approval)
+		.where(where)
+		.orderBy(desc(approval.requestedAt), desc(approval.id));
+	return Promise.all(
+		rows.map(async (row) => ({
+			id: row.id,
+			kind: row.kind as ApprovalView["kind"],
+			status: row.status,
+			risk: row.risk as ApprovalView["risk"],
+			requestedAction: row.requestedAction,
+			reason: row.reason,
+			diffSummary: row.diffSummary,
+			riskNotes: row.riskNotes as string[],
+			runId: row.runId,
+			stepRunId: row.stepRunId,
+			decisionReason: row.decisionReason,
+			approver: row.approver,
+			requestedAt: row.requestedAt.toISOString(),
+			decidedAt: row.decidedAt?.toISOString() ?? null,
+			expiresAt: row.expiresAt?.toISOString() ?? null,
+			artefacts: await boundArtefacts(db, row.id),
+		})),
+	);
+}
