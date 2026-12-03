@@ -4,11 +4,20 @@ import type { FastifyInstance } from "fastify";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { buildApp } from "../src/app.ts";
+import type { AuthModule } from "../src/auth/index.ts";
 
 const operator: Actor = { type: "operator", id: "operator" };
 const worker: Actor = { type: "worker", id: "w1" };
-// Tests pick the caller with a header; real resolvers (#9, #10) read a session or token.
+// These tests are about approvals, not login (see auth.test.ts), so a header picks the caller.
+// A "token" credential skips CSRF, like the worker's bearer token will.
 const actors: Record<string, Actor> = { operator, worker };
+const auth: AuthModule = {
+	authenticate: async (req) => {
+		const actor = actors[String(req.headers["x-test-actor"])];
+		return actor ? { actor, credential: { kind: "token" } } : null;
+	},
+	registerRoutes: () => {},
+};
 
 let engine: WorkflowEngine;
 let app: FastifyInstance;
@@ -17,10 +26,7 @@ let owner: pg.Client;
 beforeAll(async () => {
 	engine = new WorkflowEngine({ connectionString: inject("appUrl"), pollingIntervalSeconds: 0.5 });
 	await engine.start();
-	app = buildApp({
-		engine,
-		resolveActor: (req) => actors[String(req.headers["x-test-actor"])] ?? null,
-	});
+	app = buildApp({ engine, auth });
 	owner = new pg.Client({ connectionString: inject("ownerUrl") });
 	await owner.connect();
 });

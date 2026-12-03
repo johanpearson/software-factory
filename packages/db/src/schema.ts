@@ -254,6 +254,23 @@ export const auditEvent = pgTable(
 	],
 );
 
+// Browser sessions for the operator (issue #9). Only a hash of the cookie token is stored, so a
+// database read does not yield a usable session. The CSRF token is not secret from the session
+// holder; it is stored in clear so GET /auth/session can hand it back after a page reload.
+export const operatorSession = pgTable(
+	"operator_session",
+	{
+		id: uuid("id").primaryKey().defaultRandom(),
+		tokenHash: text("token_hash").notNull(),
+		csrfToken: text("csrf_token").notNull(),
+		createdAt: createdAt(),
+		lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
+		expiresAt: ts("expires_at").notNull(),
+		revokedAt: ts("revoked_at"),
+	},
+	(t) => [uniqueIndex("operator_session_token_hash_uq").on(t.tokenHash)],
+);
+
 export const worker = pgTable(
 	"worker",
 	{

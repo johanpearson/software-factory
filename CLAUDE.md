@@ -71,6 +71,7 @@ Every change goes on a branch and through a PR with auto-merge (`gh pr merge --a
 | `pnpm db:up` / `pnpm db:down` | Start / stop local Postgres (127.0.0.1:5442 by default; `POSTGRES_PORT` overrides) |
 | `pnpm db:migrate` | Apply migrations as the owner role and enable the `factory_app` login (reads `.env`) |
 | `pnpm --filter @factory/db generate` | Generate a SQL migration from changes to `packages/db/src/schema.ts` |
+| `pnpm --filter @factory/api auth:setup` | Generate the operator password hash and TOTP secret for `.env` ([docs](docs/operations/operator-login.md)) |
 | `pnpm --filter @factory/api dev` | API on http://127.0.0.1:4000 |
 | `pnpm --filter @factory/web dev` | Dashboard on http://127.0.0.1:5173 (proxies `/api` to the API) |
 | `pnpm --filter @factory/worker start` | Worker (run inside WSL2 for real jobs); refuses to start if billing-override variables are set |
