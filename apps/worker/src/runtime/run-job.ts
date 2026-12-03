@@ -1,0 +1,176 @@
+import { readdirSync } from "node:fs";
+import { posix } from "node:path";
+import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { AgentTaskStep, type JobLease, type JobResult } from "@factory/contracts";
+import type { Logger } from "pino";
+import { LeaseLostError, type WorkerApi } from "../api-client.ts";
+import { createApprovalGate } from "./approval-gate.ts";
+import { EventSink } from "./event-sink.ts";
+import { ToolPolicyError } from "./init-tools.ts";
+import { buildPrompt, pickOutcome } from "./prompt.ts";
+import { setupForRole } from "./roles.ts";
+import { runSession, type SessionOutcome } from "./run-session.ts";
+import { buildSessionOptions } from "./session-options.ts";
+import { TOOL_PROFILES } from "./tool-profiles.ts";
+import { ensureWorktree } from "./worktree.ts";
+
+export interface RunJobDeps {
+	api: WorkerApi;
+	/** The SDK's `query()`, injected so tests need no real session. */
+	startSession(input: { prompt: string; options: Options }): AsyncIterable<SDKMessage>;
+	workerEnv: NodeJS.ProcessEnv;
+	repoDir: string;
+	workspacesRoot: string;
+	log: Logger;
+	/** Overridable for tests. */
+	prepareWorktree?: typeof ensureWorktree;
+	listWorkspaces?: (root: string) => string[];
+	approvalPollMs?: number;
+	maxTurns?: number;
+}
+
+const listDirs = (root: string) => {
+	try {
+		return readdirSync(root).map((name) => posix.join(root, name));
+	} catch {
+		return [];
+	}
+};
+
+const failed = (error: string, retryable: boolean): JobResult => ({
+	status: "failed",
+	error: error.slice(0, 4000),
+	retryable,
+});
+
+/**
+ * Runs one leased job to a result and reports it. It never throws for job-level problems: those
+ * become `failed` results. It posts nothing after the API says the lease is lost, because the
+ * step belongs to someone else by then.
+ */
+export async function runJob(lease: JobLease, deps: RunJobDeps): Promise<void> {
+	const log = deps.log.child({ stepRunId: lease.stepRunId, runId: lease.runId });
+	const abort = new AbortController();
+	let leaseLost = false;
+	let cancelled = false;
+	const sink = new EventSink((events) => deps.api.postEvents(lease.stepRunId, events));
+
+	const beat = setInterval(
+		async () => {
+			try {
+				const { cancelRequested } = await deps.api.heartbeat(lease.stepRunId);
+				if (cancelRequested) {
+					cancelled = true;
+					abort.abort();
+				}
+			} catch (err) {
+				if (err instanceof LeaseLostError) {
+					leaseLost = true;
+					abort.abort();
+				} else {
+					log.warn({ err }, "heartbeat failed; will retry");
+				}
+			}
+		},
+		Math.max(1000, (lease.leaseSeconds * 1000) / 3),
+	);
+
+	let result: JobResult;
+	try {
+		result = await execute(lease, deps, abort, sink, log);
+		if (cancelled) result = { status: "cancelled" };
+		await sink.flush();
+	} catch (err) {
+		if (err instanceof LeaseLostError) leaseLost = true;
+		else log.error({ err }, "job failed");
+		result = cancelled
+			? { status: "cancelled" }
+			: failed(err instanceof Error ? err.message : String(err), !(err instanceof ToolPolicyError));
+	} finally {
+		clearInterval(beat);
+	}
+
+	if (leaseLost) {
+		log.warn("lease lost; dropping the result");
+		return;
+	}
+	try {
+		const done = await deps.api.complete(lease.stepRunId, result);
+		log.info({ status: result.status, applied: done.applied, reason: done.reason }, "job reported");
+	} catch (err) {
+		log.error({ err }, "could not report the job result");
+	}
+}
+
+async function execute(
+	lease: JobLease,
+	deps: RunJobDeps,
+	abort: AbortController,
+	sink: EventSink,
+	log: Logger,
+): Promise<JobResult> {
+	const parsed = AgentTaskStep.safeParse(lease.step);
+	if (!parsed.success) return failed("the leased step is not a valid agent_task", false);
+	const step = parsed.data;
+	const setup = setupForRole(step.role);
+	if (!setup) return failed(`no tool profile is defined for role "${step.role}"`, false);
+	const profile = TOOL_PROFILES[setup.profile];
+
+	const worktree = await (deps.prepareWorktree ?? ensureWorktree)({
+		repoDir: deps.repoDir,
+		workspacesRoot: deps.workspacesRoot,
+		runId: lease.runId,
+	});
+	const others = (deps.listWorkspaces ?? listDirs)(deps.workspacesRoot).filter(
+		(p) => p !== worktree.path,
+	);
+
+	const options = buildSessionOptions({
+		profile,
+		runId: lease.runId,
+		cwd: worktree.path,
+		workerEnv: deps.workerEnv,
+		otherPaths: others,
+		model: setup.model,
+		maxTurns: deps.maxTurns ?? 40,
+		canUseTool: createApprovalGate({
+			api: deps.api,
+			stepRunId: lease.stepRunId,
+			pollMs: deps.approvalPollMs,
+		}),
+		signal: abort.signal,
+	});
+
+	const outcome = await runSession({
+		stream: deps.startSession({ prompt: buildPrompt(step, lease.runContext), options }),
+		profile,
+		role: step.role,
+		emit: (event) => sink.push(event),
+		onInit: ({ tools, missing }) => {
+			log.info({ tools }, "session tools");
+			if (missing.length > 0) log.warn({ missing }, "session lacks tools its profile grants");
+		},
+	});
+	return toResult(outcome, step.outcomes);
+}
+
+function toResult(outcome: SessionOutcome, outcomes: readonly string[]): JobResult {
+	switch (outcome.kind) {
+		case "completed": {
+			const picked = pickOutcome(outcomes, outcome.result);
+			if (!picked) {
+				// A retry would hit the same ambiguity, so do not spend one.
+				return failed(`the agent did not end with an OUTCOME line (${outcomes.join(", ")})`, false);
+			}
+			return { status: "completed", outcome: picked, output: { result: outcome.result } };
+		}
+		case "usage_limit":
+			return {
+				status: "paused",
+				reason: "Subscription usage limit reached",
+				resumeAt: outcome.resetsAt?.toISOString(),
+			};
+		case "failed":
+			return failed(outcome.error, true);
+	}
+}
