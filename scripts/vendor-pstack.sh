@@ -27,6 +27,16 @@ skills=(
 	technical-writing typescript-best-practices unslop why
 )
 
+# Skills the model may invoke on its own. Upstream ships every skill with
+# `disable-model-invocation: true`; for these we drop that one line so the practices in
+# CLAUDE.md are applied without the operator having to type /name each session.
+# Everything else stays user-invoked. Keep principle-never-block-on-the-human out of this
+# list: it conflicts with milestone approvals (evaluation finding F9).
+promoted=(
+	architect tdd technical-writing unslop typescript-best-practices
+	principle-prove-it-works principle-boundary-discipline
+)
+
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -46,9 +56,16 @@ for s in "${skills[@]}"; do
 	cp -R "$src/skills/$s" "$dest_skills/$s"
 done
 
+for s in "${promoted[@]}"; do
+	f="$dest_skills/$s/SKILL.md"
+	# Fail loudly if upstream changed the flag, so the patch never silently does nothing.
+	grep -q '^disable-model-invocation: true' "$f" || { echo "flag not found in promoted skill: $s" >&2; exit 1; }
+	sed -i '/^disable-model-invocation: true\r\?$/d' "$f"
+done
+
 # Skills link to ../../docs/harness/claude-code.md; keep that path valid.
 cp "$src/docs/harness/claude-code.md" "$repo_root/.claude/docs/harness/claude-code.md"
 cp "$src/LICENSE" "$repo_root/.claude/vendor/pstack/LICENSE"
 printf '%s\n' "$sha" > "$repo_root/.claude/vendor/pstack/COMMIT"
 
-echo "vendored ${#skills[@]} pstack skills at $sha"
+echo "vendored ${#skills[@]} pstack skills at $sha (${#promoted[@]} model-invocable)"

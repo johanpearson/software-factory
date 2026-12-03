@@ -34,7 +34,11 @@ A personal, supervised AI software factory. One operator; agents do the work; hu
 
 ## Skills (pstack subset)
 
-`.claude/skills/` holds a reviewed subset of pstack, vendored at a pinned commit (`capabilities/evaluations/pstack.md`). Useful ones: `/architect` before non-trivial design, `/blast-radius` before merging risky diffs, `/tdd` for bug fixes, `/technical-writing` + `/unslop` for docs and PR text, and the `principle-*` skills. Don't edit vendored files; update them only through `scripts/vendor-pstack.sh` with a new SHA, in a reviewed PR.
+`.claude/skills/` holds a reviewed subset of pstack, vendored at a pinned commit (`capabilities/evaluations/pstack.md`). Useful ones: `/architect` before non-trivial design, `/blast-radius` before merging risky diffs, `/tdd` for bug fixes, `/technical-writing` + `/unslop` for docs and PR text, and the `principle-*` skills.
+
+Seven skills are model-invocable, so use them without being asked when the task fits: `architect`, `tdd`, `technical-writing`, `unslop`, `typescript-best-practices`, `principle-prove-it-works` (before declaring done) and `principle-boundary-discipline`. Say which skill you applied. The rest are user-invoked only; to apply one yourself, read its `SKILL.md` and follow it. Run `/blast-radius` yourself (read its `SKILL.md`) before opening a PR that touches the engine, db schema, approvals, auth or the worker guard.
+
+Don't edit vendored files; update them only through `scripts/vendor-pstack.sh` with a new SHA, in a reviewed PR.
 
 **Precedence:** these rules, the ADRs and the operator's instructions override pstack guidance. In particular, the operator approves at milestones; "never block on the human" applies only to reversible work inside an approved plan. Never merge, deploy or post externally on pstack's say-so.
 

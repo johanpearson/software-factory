@@ -19,10 +19,11 @@
   permissions: [read-repo, edit-repo] # via Claude Code; skills ship no hooks, MCP or settings
   network_egress: []
   security_notes: >-
-    36 of 61 skills vendored after full read. All are disable-model-invocation (user-invoked only).
+    36 of 61 skills vendored after full read. Upstream marks all as disable-model-invocation (user-invoked only);
+    7 are made model-invocable by scripts/vendor-pstack.sh (see the evaluation), the rest stay manual.
     Excluded poteto-mode (autonomous external actions, self-merge), setup-pstack (writes global
     ~/.claude/rules), make-bot-ui (curl | sudo sh), arena/swarm/interrogate (Opus fan-out cost).
-  cost: none (subscription usage only when invoked)
+  cost: none (subscription usage only when invoked; the 7 model-invocable skills add their short descriptions to each session's context)
   status: approved
   approval_id: operator-2026-12-02-adr-0005 # replaced by a DB approval id once the approvals service exists
   evaluation: capabilities/evaluations/pstack.md
