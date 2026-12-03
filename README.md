@@ -7,3 +7,49 @@ A personal, supervised AI software factory: idea → production for multiple pro
 - Architecture and plan: [docs/phase-0/README.md](docs/phase-0/README.md)
 - Decisions: [docs/decisions/](docs/decisions/README.md)
 - Worker setup on Windows: [docs/operations/worker-setup-wsl2.md](docs/operations/worker-setup-wsl2.md)
+
+## Quick start
+
+Everything below assumes the one-time setup is done: [worker setup](docs/operations/worker-setup-wsl2.md), `.env` created from `.env.example`, and [operator login](docs/operations/operator-login.md) configured.
+
+Open three terminals.
+
+**1. Database and API (PowerShell, in the Windows checkout)**
+
+```powershell
+pnpm db:up                          # Postgres on 127.0.0.1:5442 (needs Docker Desktop running)
+pnpm db:migrate                     # safe to repeat; applies new migrations
+pnpm --filter @factory/api dev      # API on http://127.0.0.1:4000
+```
+
+**2. Dashboard (PowerShell, second terminal)**
+
+```powershell
+pnpm --filter @factory/web dev      # http://127.0.0.1:5173
+```
+
+**3. Worker (PowerShell, third terminal; needs the API running)**
+
+```powershell
+.\scripts\worker-wsl.ps1
+```
+
+Stop each with Ctrl+C. `pnpm db:down` stops Postgres; the data stays.
+
+**After pulling changes**, update both checkouts, because the worker runs from its own copy inside WSL:
+
+```powershell
+git pull; pnpm install                                   # Windows checkout
+wsl -d Ubuntu-22.04 --cd ~/factory/software-factory -- bash -lc "git pull && pnpm install --frozen-lockfile"
+```
+
+**Useful extras**
+
+| Need | Command |
+|---|---|
+| One-time worker enrolment code (new or replaced worker) | `pnpm --filter @factory/api worker:code`, then `pnpm --filter @factory/worker enrol --code <code> --repo <path>` in WSL |
+| Fewer request lines in the API log | set `LOG_LEVEL=warn` in `.env` |
+| Seed a demo run | `pnpm --filter @factory/api seed:demo` |
+| All checks (lint, types, tests) | `pnpm check` |
+
+Full command list: [CLAUDE.md](CLAUDE.md#commands).
