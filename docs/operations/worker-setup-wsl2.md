@@ -149,6 +149,6 @@ To replace a worker, create a new code and enrol with `--force`. The old token k
 | `localhost` from WSL doesn't reach a Windows service | Check `.wslconfig` is in `%USERPROFILE%`, run `wsl --shutdown`, reopen. Windows Firewall may prompt on first use; allow private networks. |
 | `claude` not found after install | Open a new shell, or add `~/.local/bin` to `PATH`. |
 | `/status` shows an API key | An `ANTHROPIC_API_KEY` is set somewhere (step 4). Unset it, then run `claude logout` and `claude login`. |
-| Launcher says `refusing to start: ANTHROPIC_...` | A billing variable is set in WSL (`env | grep -E 'ANTHROPIC_|CLAUDE_CODE_USE_'`). Remove it from `~/.bashrc` or `~/.profile`, and from `WSLENV` on Windows. |
+| Launcher says `refusing to start: ANTHROPIC_...` | A billing variable is set in WSL (run `env` and look for names starting `ANTHROPIC_` or `CLAUDE_CODE_USE_`). Remove it from `~/.bashrc` or `~/.profile`, and from `WSLENV` on Windows. |
 | Worker logs `the API rejected the worker token` | The worker was revoked or the API database was reset. Enrol again with `--force`. |
 | Slow file operations | Keep workspaces under `~/` (Linux filesystem), never under `/mnt/c/...`. |
