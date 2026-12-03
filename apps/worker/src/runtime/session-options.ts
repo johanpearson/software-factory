@@ -41,6 +41,9 @@ export function buildSessionOptions(input: SessionOptionsInput): Options {
 		maxTurns: input.maxTurns,
 		// Project and user settings must not widen what the factory granted.
 		settingSources: [],
+		// Only the tools in the profile. MCP servers and account connectors are not part of any
+		// profile, so none may load (see `settings` below).
+		strictMcpConfig: true,
 		tools: [...input.profile.tools],
 		allowedTools: input.profile.allow({ cwd: input.cwd, runId: input.runId }),
 		canUseTool: input.canUseTool,
@@ -52,7 +55,13 @@ export function buildSessionOptions(input: SessionOptionsInput): Options {
 			network: { allowedDomains: [...input.profile.allowedDomains] },
 			filesystem: { denyRead: deny.sandboxDenyRead },
 		},
-		settings: { permissions: { deny: deny.permissionDeny } },
+		settings: {
+			permissions: { deny: deny.permissionDeny },
+			// A subscription login brings the account's claude.ai connectors (Docs, Drive...) into
+			// every session, and `settingSources: []` does not stop that. Found in the Phase 1a demo
+			// run, where the init-tools check refused the session.
+			disableClaudeAiConnectors: true,
+		},
 	};
 }
 

@@ -82,7 +82,7 @@ Exit Claude Code afterwards. The worker will generate its own per-job sandbox se
 | Step | Needed in | How |
 |---|---|---|
 | Docker Desktop WSL integration | Phase 5 (containerised test runs) | Docker Desktop → Settings → Resources → WSL integration → enable `Ubuntu-22.04` |
-| Git identity in WSL | Phase 1b | `git config --global user.name "…"` and `user.email "…"` |
+| Git identity for agent commits | Phase 1b | Set it per product repository, not globally: `git -C <repo> config user.name "Software Factory Agent"` and `user.email` to a GitHub `noreply` address. Agent commits then differ from yours in `git log`, and your own email stays out of them. |
 | GitHub credentials for the worker | Phase 1b | A fine-grained personal access token limited to factory-managed repos (contents + pull requests). The factory will store it; don't put it in `~/.bashrc` |
 
 ## 7. Tell Claude Code when done
@@ -105,7 +105,10 @@ git clone https://github.com/johanpearson/software-factory.git   # or: gh auth l
 cd software-factory && pnpm install --frozen-lockfile
 
 # A git repository for the agent to work in. For the Phase 1a demo a scratch one is enough.
-git init ~/factory/repos/demo && git -C ~/factory/repos/demo commit --allow-empty -m "init"
+git init ~/factory/repos/demo
+git -C ~/factory/repos/demo config user.name "Software Factory Agent"
+git -C ~/factory/repos/demo config user.email "factory-agent@users.noreply.github.com"
+git -C ~/factory/repos/demo commit --allow-empty -m "init"
 ```
 
 **Get a one-time code (PowerShell, in the Windows checkout).** The API must be running and `.env` must hold the database settings:
