@@ -13,7 +13,8 @@
 		"test": "pnpm -r test",
 		"check": "pnpm lint && pnpm typecheck && pnpm test",
 		"db:up": "docker compose up -d postgres",
-		"db:down": "docker compose down"
+		"db:down": "docker compose down",
+		"db:migrate": "pnpm --filter @factory/db migrate"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.6.9",
