@@ -30,7 +30,9 @@ The **main threat model** is that an agent with tools reads untrusted content (w
 | GitHub | Fine-grained personal access token scoped to factory-managed repos (MVP); GitHub App with per-repo installation (Phase 5) |
 | Provider keys | Resolved by the gateway at call time; passed to an Agent SDK session only as process environment for metered profiles. Never written to disk in a workspace, never put in prompts. |
 
-**Log hygiene:** a redaction layer in the logger masks known secret patterns and all configured secret values. Agent transcripts are stored with the same redaction applied.
+**Reading secrets:** code reads a secret only through `SecretResolver` in `packages/secrets`, by a name from `SECRET_NAMES`. Sources are tried in order: the dotenv file named by `FACTORY_SECRETS_FILE` (keep it outside the repo), then the process environment. A source is an async interface, so Key Vault can be added without touching callers. A test fails if another package reads one of those names from the environment.
+
+**Log hygiene:** every value the resolver returns is registered with a `Redactor`. Loggers made by `createLogger` (API and worker) run that redactor over each finished log line, so a secret is masked in messages, nested fields and error text, in its raw, JSON-escaped and URL-encoded forms. The redactor also masks known token shapes (GitHub, Anthropic, JWT, `Bearer`, passwords in URLs). A secret shorter than 8 characters is refused, because masking it would mangle ordinary log text. Agent transcripts are stored with the same redaction applied.
 
 ## 4. Worker and command isolation
 

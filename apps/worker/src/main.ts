@@ -1,12 +1,14 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import pino from "pino";
+import { createLogger, createSecretResolver, envSource, Redactor } from "@factory/secrets";
 import { ApiError, createWorkerApi } from "./api-client.ts";
 import { Config } from "./config.ts";
 import { runJob } from "./runtime/run-job.ts";
 import { assertSubscriptionEnvironment } from "./subscription-guard.ts";
 
-// The token is the worker's only credential; keep it out of any log line that carries config.
-const log = pino({ name: "worker", redact: ["token", "config.FACTORY_WORKER_TOKEN"] });
+// One redactor for the resolver and the logger: the token cannot reach a log line unmasked.
+const redactor = new Redactor();
+const secrets = createSecretResolver({ sources: [envSource(process.env)], redactor });
+const log = createLogger({ name: "worker", redactor });
 
 const LEASE_WAIT_SECONDS = 20;
 const MAX_BACKOFF_MS = 30_000;
@@ -16,7 +18,8 @@ async function main(): Promise<void> {
 	const config = Config.parse(process.env);
 	const api = createWorkerApi({
 		baseUrl: config.FACTORY_API_URL,
-		token: config.FACTORY_WORKER_TOKEN,
+		// Issued once by POST /worker/enrol (docs/operations/worker-protocol.md).
+		token: await secrets.require("FACTORY_WORKER_TOKEN"),
 	});
 
 	const stop = new AbortController();

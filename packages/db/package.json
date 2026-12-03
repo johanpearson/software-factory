@@ -12,6 +12,7 @@
 		"test": "vitest run"
 	},
 	"dependencies": {
+		"@factory/secrets": "workspace:*",
 		"drizzle-orm": "^0.45.4",
 		"pg": "^8.23.1",
 		"pg-boss": "12.40.1",

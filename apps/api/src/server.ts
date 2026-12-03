@@ -2,32 +2,33 @@ import { createDb } from "@factory/db";
 import { WorkflowEngine } from "@factory/engine";
 import { buildApp } from "./app.ts";
 import { createOperatorAuth, createWorkerAuthenticate, firstOf } from "./auth/index.ts";
-import { loadConfig } from "./config.ts";
+import { bootstrap } from "./bootstrap.ts";
+import { operatorPasswordHash, operatorTotpSecret } from "./config.ts";
 
-const config = loadConfig(process.env);
-if (!config.APP_DATABASE_URL) throw new Error("APP_DATABASE_URL is required");
-if (!config.OPERATOR_PASSWORD_HASH || !config.OPERATOR_TOTP_SECRET) {
-	throw new Error(
-		"OPERATOR_PASSWORD_HASH and OPERATOR_TOTP_SECRET are required; run `pnpm --filter @factory/api auth:setup`",
-	);
-}
+const { config, secrets, log } = bootstrap(process.env);
+const databaseUrl = await secrets.require("APP_DATABASE_URL");
+const passwordHash = operatorPasswordHash.parse(await secrets.require("OPERATOR_PASSWORD_HASH"));
+const totpSecret = operatorTotpSecret.parse(await secrets.require("OPERATOR_TOTP_SECRET"));
 
-const engine = new WorkflowEngine({ connectionString: config.APP_DATABASE_URL });
+const engine = new WorkflowEngine({ connectionString: databaseUrl });
 await engine.start();
-const handle = createDb(config.APP_DATABASE_URL);
+const handle = createDb(databaseUrl);
 
 const operatorAuth = createOperatorAuth({
 	handle,
-	passwordHash: config.OPERATOR_PASSWORD_HASH,
-	totpSecret: config.OPERATOR_TOTP_SECRET,
+	passwordHash: passwordHash,
+	totpSecret: totpSecret,
 });
-const app = buildApp({
-	engine,
-	auth: {
-		...operatorAuth,
-		authenticate: firstOf(operatorAuth.authenticate, createWorkerAuthenticate(engine)),
+const app = buildApp(
+	{
+		engine,
+		auth: {
+			...operatorAuth,
+			authenticate: firstOf(operatorAuth.authenticate, createWorkerAuthenticate(engine)),
+		},
 	},
-});
+	log,
+);
 app.addHook("onClose", async () => {
 	await engine.stop();
 	await handle.close();

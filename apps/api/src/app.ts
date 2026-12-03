@@ -7,7 +7,8 @@ import {
 	LeaseLostError,
 	NotFoundError,
 } from "@factory/engine";
-import Fastify, { type FastifyInstance } from "fastify";
+import { createLogger, type Logger, Redactor } from "@factory/secrets";
+import Fastify, { type FastifyBaseLogger, type FastifyInstance } from "fastify";
 import { ZodError } from "zod";
 import { type ApprovalsDeps, registerApprovalRoutes } from "./approvals-routes.ts";
 import {
@@ -37,14 +38,13 @@ export interface AppDeps extends Omit<ApprovalsDeps, "engine">, Omit<WorkerDeps,
 }
 
 /** Without `deps` only /health is served; domain routes need an engine and an auth module. */
-export function buildApp(deps?: AppDeps): FastifyInstance {
-	const app = Fastify({
-		logger: {
-			level: process.env.LOG_LEVEL ?? "info",
-			// Defence in depth: the default serialisers omit these, but a later one must not leak them.
-			redact: ["req.headers.cookie", "req.headers.authorization", "res.headers['set-cookie']"],
-		},
-	});
+export function buildApp(
+	deps?: AppDeps,
+	// Entry points pass the logger that shares the secret resolver's redactor.
+	logger: Logger = createLogger({ name: "api", redactor: new Redactor(), level: "info" }),
+): FastifyInstance {
+	// pino's Logger and FastifyBaseLogger differ only in a generic parameter; the runtime is the same.
+	const app: FastifyInstance = Fastify({ loggerInstance: logger as FastifyBaseLogger });
 
 	app.setErrorHandler((error, _request, reply) => {
 		if (error instanceof ZodError) {
