@@ -66,7 +66,8 @@ Every change goes on a branch and through a PR with auto-merge (`gh pr merge --a
 | Command | What it does |
 |---|---|
 | `pnpm install` | Install workspace dependencies (build scripts are blocked by default; approve explicitly) |
-| `pnpm check` | Lint (Biome) + typecheck (tsc) + tests (Vitest); same as CI |
+| `pnpm check` | Lint (Biome) + typecheck (tsc) + tests (Vitest). CI runs these, then builds the web app and runs `pnpm e2e` |
+| `pnpm e2e` | Playwright smoke test of the dashboard (starts its own Postgres via Docker; first run: `pnpm --filter @factory/web exec playwright install chromium`) |
 | `pnpm format` | Apply Biome formatting and safe fixes (Markdown is excluded so ADRs aren't rewritten) |
 | `pnpm db:up` / `pnpm db:down` | Start / stop local Postgres (127.0.0.1:5442 by default; `POSTGRES_PORT` overrides) |
 | `pnpm db:migrate` | Apply migrations as the owner role and enable the `factory_app` login (reads `.env`) |

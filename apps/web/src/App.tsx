@@ -1,26 +1,67 @@
-import { HealthResponse } from "@factory/contracts";
+import { SessionView } from "@factory/contracts";
 import { useEffect, useState } from "react";
+import { z } from "zod";
+import { ApiError, apiGet, apiPost, forgetSession, rememberSession } from "./api.ts";
+import { Approvals } from "./pages/Approvals.tsx";
+import { Login } from "./pages/Login.tsx";
+import { RunDetail } from "./pages/RunDetail.tsx";
+import { Runs } from "./pages/Runs.tsx";
+import { parseRoute, useHash } from "./route.ts";
 
-type ApiState = { kind: "loading" } | { kind: "ok" } | { kind: "error"; message: string };
+// "checking" until the first answer; "unavailable" when the API did not answer with a 401 or a session.
+type Session = SessionView | null | "checking" | "unavailable";
 
 export function App() {
-	const [api, setApi] = useState<ApiState>({ kind: "loading" });
+	const [session, setSession] = useState<Session>("checking");
 
 	useEffect(() => {
-		fetch("/api/health")
-			.then(async (res) => {
-				HealthResponse.parse(await res.json());
-				setApi({ kind: "ok" });
-			})
-			.catch((error: unknown) => setApi({ kind: "error", message: String(error) }));
+		apiGet("/auth/session", SessionView).then(
+			(s) => setSession(rememberSession(s)),
+			(e: unknown) => {
+				// Only a 401 means "not signed in"; anything else is the API being down.
+				setSession(e instanceof ApiError && e.status === 401 ? null : "unavailable");
+			},
+		);
 	}, []);
 
+	if (session === "checking") return <p>Loading…</p>;
+	if (session === "unavailable") return <p role="alert">The API is not reachable.</p>;
+	if (session === null) return <Login onLogin={setSession} />;
 	return (
-		<main>
-			<h1>Software Factory</h1>
-			<p>
-				API: {api.kind === "loading" ? "checking…" : api.kind === "ok" ? "healthy" : api.message}
-			</p>
-		</main>
+		<Shell
+			onLogout={() => {
+				forgetSession();
+				setSession(null);
+			}}
+		/>
+	);
+}
+
+function Shell({ onLogout }: { onLogout: () => void }) {
+	const route = parseRoute(useHash());
+
+	async function logout() {
+		await apiPost("/auth/logout", z.undefined());
+		onLogout();
+	}
+
+	return (
+		<>
+			<header>
+				<strong>Software Factory</strong>
+				<nav>
+					<a href="#/runs">Runs</a> <a href="#/approvals">Approvals</a>
+				</nav>
+				<button type="button" onClick={logout}>
+					Sign out
+				</button>
+			</header>
+			<main>
+				{route.kind === "runs" && <Runs />}
+				{route.kind === "run" && <RunDetail id={route.id} />}
+				{route.kind === "approvals" && <Approvals />}
+				{route.kind === "not_found" && <p>Page not found.</p>}
+			</main>
+		</>
 	);
 }
