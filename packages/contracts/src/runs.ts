@@ -37,6 +37,8 @@ export const StepRunView = z.object({
 	status: z.string(),
 	attempt: z.int(),
 	error: z.string().nullable(),
+	// What the worker reported, for example the agent's final message as { result }.
+	output: z.unknown().nullable(),
 	startedAt: z.iso.datetime().nullable(),
 	finishedAt: z.iso.datetime().nullable(),
 });

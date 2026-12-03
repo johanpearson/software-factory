@@ -79,6 +79,7 @@ export async function loadRunDetail(db: Db, runId: string): Promise<RunDetail | 
 			status: s.status,
 			attempt: s.attempt,
 			error: s.error,
+			output: s.output,
 			startedAt: iso(s.startedAt),
 			finishedAt: iso(s.finishedAt),
 		})),

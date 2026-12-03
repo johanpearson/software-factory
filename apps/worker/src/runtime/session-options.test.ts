@@ -41,6 +41,13 @@ describe("buildSessionOptions", () => {
 		}
 	});
 
+	it.each(ToolProfileName.options)("loads no MCP servers or account connectors for %s", (name) => {
+		const options = buildSessionOptions({ ...base, profile: TOOL_PROFILES[name] });
+		expect(options.strictMcpConfig).toBe(true);
+		expect(options.mcpServers).toBeUndefined();
+		expect(options.settings).toMatchObject({ disableClaudeAiConnectors: true });
+	});
+
 	it("scopes network to the profile's domains", () => {
 		const options = buildSessionOptions({ ...base, profile: TOOL_PROFILES.review });
 		expect(options.sandbox?.network?.allowedDomains).toEqual([]);
