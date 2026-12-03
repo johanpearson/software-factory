@@ -6,6 +6,7 @@ A personal, supervised AI software factory: idea → production for multiple pro
 
 - Architecture and plan: [docs/phase-0/README.md](docs/phase-0/README.md)
 - Decisions: [docs/decisions/](docs/decisions/README.md)
+- Incubator repository setup: [docs/operations/incubator-repo.md](docs/operations/incubator-repo.md)
 - Worker setup on Windows: [docs/operations/worker-setup-wsl2.md](docs/operations/worker-setup-wsl2.md)
 
 ## Quick start
