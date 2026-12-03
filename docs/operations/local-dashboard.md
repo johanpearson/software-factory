@@ -22,10 +22,12 @@ A fresh database has no runs. Run `pnpm --filter @factory/api seed:demo`. It sta
 
 ## Click through
 
-1. Open http://127.0.0.1:5173 and sign in with your password and the current 6-digit code. A code works once, so wait for the next one if you sign in twice in 30 seconds.
+1. Open http://127.0.0.1:5173 and sign in with your password and the current 6-digit code. A code works once, so wait for the next one if you sign in twice in 30 seconds. You land on **Overview**: running agents, pending approvals, runs that failed in the last 7 days, and usage for the last 7 days. A banner appears while the subscription waits out a usage limit.
 2. **Runs** lists `demo.approval v1` as `waiting_approval`. Open it to see the step timeline, events and artefacts.
 3. **Approvals** shows the pending request. Click *Approve* with the reason empty: the page refuses. Type a reason and approve.
 4. Go back to the run. It is `succeeded`, and the events include `approval.decided`.
+
+5. **Usage** shows tokens and notional cost by role, workflow and model, and one row per agent session. The cost is what the tokens would cost at list price. Subscription sessions are not billed per token, so nothing is billed.
 
 The page refreshes itself every 5 seconds. *Sign out* ends the session.
 

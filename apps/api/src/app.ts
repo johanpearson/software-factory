@@ -17,6 +17,7 @@ import {
 	UnauthenticatedError,
 } from "./auth/index.ts";
 import { type RunsDeps, registerRunRoutes } from "./runs-routes.ts";
+import { registerUsageRoutes, type UsageDeps } from "./usage-routes.ts";
 import { registerWorkerRoutes, type WorkerDeps } from "./worker-routes.ts";
 
 export interface RouteSummary {
@@ -31,7 +32,7 @@ declare module "fastify" {
 }
 
 export interface AppDeps extends Omit<ApprovalsDeps, "engine">, Omit<WorkerDeps, "engine"> {
-	engine: ApprovalsDeps["engine"] & WorkerDeps["engine"] & RunsDeps["engine"];
+	engine: ApprovalsDeps["engine"] & WorkerDeps["engine"] & RunsDeps["engine"] & UsageDeps["engine"];
 	auth: AuthModule;
 }
 
@@ -96,6 +97,7 @@ export function buildApp(deps?: AppDeps): FastifyInstance {
 		deps.auth.registerRoutes(app);
 		registerApprovalRoutes(app, deps);
 		registerRunRoutes(app, deps);
+		registerUsageRoutes(app, deps);
 		registerWorkerRoutes(app, deps);
 	}
 	return app;

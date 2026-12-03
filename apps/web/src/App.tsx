@@ -4,8 +4,10 @@ import { z } from "zod";
 import { ApiError, apiGet, apiPost, forgetSession, rememberSession } from "./api.ts";
 import { Approvals } from "./pages/Approvals.tsx";
 import { Login } from "./pages/Login.tsx";
+import { Overview } from "./pages/Overview.tsx";
 import { RunDetail } from "./pages/RunDetail.tsx";
 import { Runs } from "./pages/Runs.tsx";
+import { Usage } from "./pages/Usage.tsx";
 import { parseRoute, useHash } from "./route.ts";
 
 // "checking" until the first answer; "unavailable" when the API did not answer with a 401 or a session.
@@ -50,16 +52,19 @@ function Shell({ onLogout }: { onLogout: () => void }) {
 			<header>
 				<strong>Software Factory</strong>
 				<nav>
-					<a href="#/runs">Runs</a> <a href="#/approvals">Approvals</a>
+					<a href="#/overview">Overview</a> <a href="#/runs">Runs</a>{" "}
+					<a href="#/approvals">Approvals</a> <a href="#/usage">Usage</a>
 				</nav>
 				<button type="button" onClick={logout}>
 					Sign out
 				</button>
 			</header>
 			<main>
+				{route.kind === "overview" && <Overview />}
 				{route.kind === "runs" && <Runs />}
 				{route.kind === "run" && <RunDetail id={route.id} />}
 				{route.kind === "approvals" && <Approvals />}
+				{route.kind === "usage" && <Usage />}
 				{route.kind === "not_found" && <p>Page not found.</p>}
 			</main>
 		</>

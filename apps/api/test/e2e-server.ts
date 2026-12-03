@@ -64,7 +64,7 @@ app.addHook("onClose", async () => {
 	await handle.close();
 	await container.stop();
 });
-await app.listen({ port: 4000, host: "127.0.0.1" });
+await app.listen({ port: Number(process.env.E2E_API_PORT ?? 4000), host: "127.0.0.1" });
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
 	process.on(signal, () => void app.close().finally(() => process.exit(0)));
