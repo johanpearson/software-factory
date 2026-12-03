@@ -1,0 +1,77 @@
+import { z } from "zod";
+import { approvalKinds, approvalOutcomes } from "./workflow.ts";
+
+export const ArtefactRef = z.strictObject({
+	type: z.string().min(1),
+	repo: z.string().min(1),
+	path: z.string().min(1),
+	commitSha: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/),
+	contentHash: z.string().min(1),
+});
+export type ArtefactRef = z.infer<typeof ArtefactRef>;
+
+export const CreateApprovalRequest = z.strictObject({
+	kind: z.enum(approvalKinds),
+	risk: z.enum(["low", "medium", "high"]),
+	requestedAction: z.string().min(1),
+	reason: z.string().min(1),
+	diffSummary: z.string().optional(),
+	riskNotes: z.array(z.string()).default([]),
+	runId: z.uuid().optional(),
+	expiresAt: z.iso.datetime().optional(),
+	artefacts: z.array(ArtefactRef).default([]),
+});
+export type CreateApprovalRequest = z.infer<typeof CreateApprovalRequest>;
+
+// A decision without a reason is not auditable (07 §4), so the reason is mandatory.
+export const DecideApprovalRequest = z.strictObject({
+	decision: z.enum(approvalOutcomes),
+	reason: z.string().trim().min(1),
+});
+export type DecideApprovalRequest = z.infer<typeof DecideApprovalRequest>;
+
+export const ListApprovalsQuery = z.strictObject({
+	status: z
+		.enum([
+			"pending",
+			"approved",
+			"rejected",
+			"changes_requested",
+			"invalidated",
+			"expired",
+			"cancelled",
+		])
+		.optional(),
+});
+export type ListApprovalsQuery = z.infer<typeof ListApprovalsQuery>;
+
+export const ApprovalView = z.object({
+	id: z.uuid(),
+	kind: z.enum(approvalKinds),
+	status: z.string(),
+	risk: z.enum(["low", "medium", "high"]),
+	requestedAction: z.string(),
+	reason: z.string(),
+	diffSummary: z.string().nullable(),
+	riskNotes: z.array(z.string()),
+	runId: z.uuid().nullable(),
+	stepRunId: z.uuid().nullable(),
+	decisionReason: z.string().nullable(),
+	approver: z.string().nullable(),
+	requestedAt: z.iso.datetime(),
+	decidedAt: z.iso.datetime().nullable(),
+	expiresAt: z.iso.datetime().nullable(),
+	artefacts: z.array(ArtefactRef),
+});
+export type ApprovalView = z.infer<typeof ApprovalView>;
+
+export const DecideApprovalResponse = z.discriminatedUnion("result", [
+	z.object({ result: z.literal("decided"), approval: ApprovalView }),
+	// The artefacts changed since the request: this approval is void and a new one is pending.
+	z.object({
+		result: z.literal("invalidated"),
+		approval: ApprovalView,
+		replacement: ApprovalView,
+	}),
+]);
+export type DecideApprovalResponse = z.infer<typeof DecideApprovalResponse>;

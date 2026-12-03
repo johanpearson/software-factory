@@ -1,3 +1,8 @@
+export {
+	type ArtefactResolver,
+	ArtefactVerificationError,
+	ForbiddenError,
+} from "./approvals.ts";
 export { hashDefinition, parseDefinition } from "./definition.ts";
 export {
 	type Actor,

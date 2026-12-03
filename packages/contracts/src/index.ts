@@ -6,4 +6,5 @@ export const HealthResponse = z.object({
 });
 export type HealthResponse = z.infer<typeof HealthResponse>;
 
+export * from "./approvals.ts";
 export * from "./workflow.ts";

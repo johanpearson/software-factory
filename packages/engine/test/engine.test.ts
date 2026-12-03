@@ -4,6 +4,7 @@ import { DefinitionConflictError, InvalidEventError, type WorkflowEngine } from 
 import {
 	agentJob,
 	currentStep,
+	decideCurrent,
 	draftReviewDefinition,
 	eventTypes,
 	operator,
@@ -67,7 +68,7 @@ describe("a run through agent_task and approval", () => {
 			{ kind: "stage_gate", status: "pending", risk: "medium", step_run_id: review.id },
 		]);
 
-		await engine.completeStep(review.id, { outcome: "approved" }, operator);
+		await decideCurrent(engine, db, runId, "approved");
 		expect(await runRow(db, runId)).toMatchObject({ status: "succeeded" });
 		expect(await eventTypes(db, runId)).toEqual([
 			"run.created",
@@ -75,6 +76,7 @@ describe("a run through agent_task and approval", () => {
 			"step.succeeded",
 			"step.entered",
 			"approval.requested",
+			"approval.decided",
 			"step.succeeded",
 			"run.succeeded",
 		]);
@@ -85,6 +87,7 @@ describe("a run through agent_task and approval", () => {
 		expect(audits.map((a) => a.action)).toEqual([
 			"workflow_run.started",
 			"step_run.step_completed",
+			"approval.decided",
 			"step_run.step_completed",
 		]);
 	});
@@ -92,11 +95,7 @@ describe("a run through agent_task and approval", () => {
 	it("loops back to rework when changes are requested", async () => {
 		const runId = await newRun();
 		await engine.completeStep((await currentStep(db, runId)).id, { outcome: "done" }, worker);
-		await engine.completeStep(
-			(await currentStep(db, runId)).id,
-			{ outcome: "changes_requested" },
-			operator,
-		);
+		await decideCurrent(engine, db, runId, "changes_requested");
 		expect(await currentStep(db, runId)).toMatchObject({
 			step_key: "draft",
 			attempt: 2,
@@ -108,7 +107,7 @@ describe("a run through agent_task and approval", () => {
 	it("fails the run when the approval is rejected", async () => {
 		const runId = await newRun();
 		await engine.completeStep((await currentStep(db, runId)).id, { outcome: "done" }, worker);
-		await engine.completeStep((await currentStep(db, runId)).id, { outcome: "rejected" }, operator);
+		await decideCurrent(engine, db, runId, "rejected");
 		expect(await runRow(db, runId)).toMatchObject({ status: "failed" });
 	});
 

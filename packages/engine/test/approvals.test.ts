@@ -1,0 +1,311 @@
+import { randomUUID } from "node:crypto";
+import type { CreateApprovalRequest } from "@factory/contracts";
+import type pg from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+	type ArtefactResolver,
+	ArtefactVerificationError,
+	ForbiddenError,
+	WorkflowEngine,
+} from "../src/index.ts";
+import {
+	appRoleUrl,
+	currentStep,
+	draftReviewDefinition,
+	eventTypes,
+	operator,
+	ownerClient,
+	runRow,
+	uniqueKey,
+	worker,
+} from "./helpers.ts";
+
+const sha = (c: string) => c.repeat(40);
+const hash = (c: string) => `sha256:${c}`;
+
+// The "git" the resolver reads: tests change a file by editing this map.
+const files = new Map<string, { commitSha: string; contentHash: string }>();
+const resolver: ArtefactResolver = {
+	current: async ({ repo, path }) => files.get(`${repo}:${path}`) ?? null,
+};
+
+let engine: WorkflowEngine;
+let bare: WorkflowEngine; // no resolver configured
+let db: pg.Client;
+
+beforeAll(async () => {
+	const make = async (artefactResolver?: ArtefactResolver) => {
+		const e = new WorkflowEngine({
+			connectionString: appRoleUrl(),
+			pollingIntervalSeconds: 0.5,
+			artefactResolver,
+		});
+		await e.start();
+		return e;
+	};
+	engine = await make(resolver);
+	bare = await make();
+	db = await ownerClient();
+});
+
+afterAll(async () => {
+	await engine?.stop();
+	await bare?.stop();
+	await db?.end();
+});
+
+/** A run waiting at its approval step; returns the pending approval's id. */
+async function runAtApproval() {
+	const key = uniqueKey("appr");
+	await engine.registerDefinition(draftReviewDefinition(key), operator);
+	const { runId } = await engine.startRun({ definitionKey: key }, operator);
+	await engine.completeStep((await currentStep(db, runId)).id, { outcome: "done" }, worker);
+	const [pending] = await engine
+		.listApprovals({ status: "pending" })
+		.then((all) => all.filter((a) => a.runId === runId));
+	if (!pending) throw new Error("no pending approval");
+	return { runId, approvalId: pending.id };
+}
+
+function request(repoFile: string, c = "a"): CreateApprovalRequest {
+	files.set(`repo:${repoFile}`, { commitSha: sha(c), contentHash: hash(c) });
+	return {
+		kind: "merge",
+		risk: "medium",
+		requestedAction: "Merge the brief",
+		reason: "Ready",
+		riskNotes: [],
+		artefacts: [
+			{ type: "brief", repo: "repo", path: repoFile, commitSha: sha(c), contentHash: hash(c) },
+		],
+	};
+}
+
+const auditRows = async (approvalId: string) =>
+	(
+		await db.query<{ action: string; actor_type: string; actor_id: string }>(
+			"select action, actor_type, actor_id from audit_event where subject_type = 'approval' and subject_id = $1 order by id",
+			[approvalId],
+		)
+	).rows;
+
+describe("deciding an approval", () => {
+	it("records the decision, audits it and resumes the run in one go", async () => {
+		const { runId, approvalId } = await runAtApproval();
+		const result = await engine.decideApproval(
+			approvalId,
+			{ decision: "approved", reason: "Looks right" },
+			operator,
+		);
+		expect(result).toMatchObject({
+			result: "decided",
+			approval: { status: "approved", decisionReason: "Looks right", approver: "operator" },
+		});
+		expect(await runRow(db, runId)).toMatchObject({ status: "succeeded" });
+		expect(await eventTypes(db, runId)).toContain("approval.decided");
+		expect(await auditRows(approvalId)).toEqual([
+			{ action: "approval.decided", actor_type: "operator", actor_id: "operator" },
+		]);
+	});
+
+	it("routes changes_requested and rejected through the definition", async () => {
+		const a = await runAtApproval();
+		await engine.decideApproval(
+			a.approvalId,
+			{ decision: "changes_requested", reason: "x" },
+			operator,
+		);
+		expect(await currentStep(db, a.runId)).toMatchObject({ step_key: "draft", status: "queued" });
+
+		const b = await runAtApproval();
+		await engine.decideApproval(b.approvalId, { decision: "rejected", reason: "no" }, operator);
+		expect(await runRow(db, b.runId)).toMatchObject({ status: "failed" });
+	});
+
+	it("decides only once", async () => {
+		const { approvalId } = await runAtApproval();
+		await engine.decideApproval(approvalId, { decision: "approved", reason: "ok" }, operator);
+		expect(
+			await engine.decideApproval(approvalId, { decision: "rejected", reason: "late" }, operator),
+		).toEqual({ result: "not_decided", reason: "approval is approved" });
+		expect((await engine.getApproval(approvalId)).status).toBe("approved");
+	});
+
+	it("applies exactly one of two simultaneous decisions", async () => {
+		const { runId, approvalId } = await runAtApproval();
+		const results = await Promise.all(
+			(["approved", "rejected"] as const).map((decision) =>
+				engine.decideApproval(approvalId, { decision, reason: "race" }, operator),
+			),
+		);
+		expect(results.map((r) => r.result).sort()).toEqual(["decided", "not_decided"]);
+		const final = (await engine.getApproval(approvalId)).status;
+		// The run followed the one decision that won, not both.
+		expect(await runRow(db, runId)).toMatchObject({
+			status: final === "approved" ? "succeeded" : "failed",
+		});
+	});
+
+	it("cannot be decided after the run was cancelled", async () => {
+		const { runId, approvalId } = await runAtApproval();
+		await engine.cancelRun(runId, "stop", operator);
+		expect(
+			await engine.decideApproval(approvalId, { decision: "approved", reason: "ok" }, operator),
+		).toEqual({ result: "not_decided", reason: "approval is cancelled" });
+	});
+
+	it("expires an approval whose time ran out", async () => {
+		const created = await engine.createApproval(
+			{
+				...request("expiring.md"),
+				artefacts: [],
+				expiresAt: new Date(Date.now() + 200).toISOString(),
+			},
+			operator,
+		);
+		await new Promise((r) => setTimeout(r, 400));
+		expect(
+			await engine.decideApproval(created.id, { decision: "approved", reason: "ok" }, operator),
+		).toEqual({ result: "not_decided", reason: "approval expired" });
+		expect((await engine.getApproval(created.id)).status).toBe("expired");
+	});
+});
+
+describe("who may decide", () => {
+	it.each([
+		["worker", worker],
+		["system", { type: "system", id: "engine" } as const],
+	])("refuses a %s actor and changes nothing", async (_name, actor) => {
+		const { runId, approvalId } = await runAtApproval();
+		await expect(
+			engine.decideApproval(approvalId, { decision: "approved", reason: "sneaky" }, actor),
+		).rejects.toThrow(ForbiddenError);
+		expect((await engine.getApproval(approvalId)).status).toBe("pending");
+		expect(await runRow(db, runId)).toMatchObject({ status: "waiting_approval" });
+	});
+
+	it("does not let completeStep report an approval outcome", async () => {
+		const { runId, approvalId } = await runAtApproval();
+		const step = await currentStep(db, runId);
+		for (const actor of [worker, operator]) {
+			await expect(engine.completeStep(step.id, { outcome: "approved" }, actor)).rejects.toThrow(
+				ForbiddenError,
+			);
+		}
+		expect((await engine.getApproval(approvalId)).status).toBe("pending");
+		expect(await runRow(db, runId)).toMatchObject({ status: "waiting_approval" });
+	});
+});
+
+describe("content binding", () => {
+	it("decides normally when the artefacts are unchanged", async () => {
+		const created = await engine.createApproval(request("same.md"), operator);
+		const result = await engine.decideApproval(
+			created.id,
+			{ decision: "approved", reason: "ok" },
+			operator,
+		);
+		expect(result.result).toBe("decided");
+	});
+
+	it("invalidates and re-requests when an artefact changed", async () => {
+		const created = await engine.createApproval(request("changed.md", "a"), operator);
+		files.set("repo:changed.md", { commitSha: sha("b"), contentHash: hash("b") });
+
+		const result = await engine.decideApproval(
+			created.id,
+			{ decision: "approved", reason: "ok" },
+			operator,
+		);
+		if (result.result !== "invalidated") throw new Error(`expected invalidated: ${result.result}`);
+		expect(result.approval).toMatchObject({ id: created.id, status: "invalidated" });
+		expect(result.replacement).toMatchObject({
+			status: "pending",
+			requestedAction: created.requestedAction,
+			artefacts: [{ commitSha: sha("b"), contentHash: hash("b") }],
+		});
+		expect(await auditRows(created.id)).toMatchObject([
+			{ action: "approval.requested" },
+			{ action: "approval.invalidated" },
+		]);
+
+		// The replacement binds the new content, so it can now be approved.
+		const again = await engine.decideApproval(
+			result.replacement.id,
+			{ decision: "approved", reason: "re-read" },
+			operator,
+		);
+		expect(again.result).toBe("decided");
+	});
+
+	it("keeps a run waiting while its approval is re-requested", async () => {
+		const { runId, approvalId } = await runAtApproval();
+		// Bind an artefact to the step's approval after the fact, as the engine will when
+		// steps start producing artefacts.
+		files.set("repo:gate.md", { commitSha: sha("a"), contentHash: hash("a") });
+		await db.query(
+			"insert into artefact (type, repo, path, commit_sha, content_hash) values ('brief','repo','gate.md',$1,$2)",
+			[sha("a"), hash("a")],
+		);
+		await db.query(
+			"insert into approval_artefact select $1, id from artefact where path = 'gate.md' and commit_sha = $2",
+			[approvalId, sha("a")],
+		);
+		files.set("repo:gate.md", { commitSha: sha("c"), contentHash: hash("c") });
+
+		const result = await engine.decideApproval(
+			approvalId,
+			{ decision: "approved", reason: "ok" },
+			operator,
+		);
+		if (result.result !== "invalidated") throw new Error("expected invalidated");
+		expect(await runRow(db, runId)).toMatchObject({ status: "waiting_approval" });
+		expect(result.replacement.stepRunId).toBe((await currentStep(db, runId)).id);
+
+		await engine.decideApproval(
+			result.replacement.id,
+			{ decision: "approved", reason: "ok" },
+			operator,
+		);
+		expect(await runRow(db, runId)).toMatchObject({ status: "succeeded" });
+	});
+
+	it("fails closed when the content cannot be checked", async () => {
+		const created = await engine.createApproval(request("unchecked.md"), operator);
+		await expect(
+			bare.decideApproval(created.id, { decision: "approved", reason: "ok" }, operator),
+		).rejects.toThrow(ArtefactVerificationError);
+		files.delete("repo:unchecked.md");
+		await expect(
+			engine.decideApproval(created.id, { decision: "approved", reason: "ok" }, operator),
+		).rejects.toThrow(ArtefactVerificationError);
+		expect((await engine.getApproval(created.id)).status).toBe("pending");
+	});
+});
+
+describe("creating and listing", () => {
+	it("creates a pending approval with its artefact refs and an audit row", async () => {
+		const created = await engine.createApproval(request("new.md"), worker);
+		expect(created).toMatchObject({
+			status: "pending",
+			kind: "merge",
+			artefacts: [{ repo: "repo", path: "new.md" }],
+		});
+		expect(await auditRows(created.id)).toEqual([
+			{ action: "approval.requested", actor_type: "worker", actor_id: "test-worker" },
+		]);
+	});
+
+	it("filters the list by status", async () => {
+		const created = await engine.createApproval({ ...request("list.md"), artefacts: [] }, operator);
+		await engine.decideApproval(created.id, { decision: "rejected", reason: "no" }, operator);
+		const rejected = await engine.listApprovals({ status: "rejected" });
+		expect(rejected.map((a) => a.id)).toContain(created.id);
+		const pending = await engine.listApprovals({ status: "pending" });
+		expect(pending.map((a) => a.id)).not.toContain(created.id);
+	});
+
+	it("reports an unknown approval", async () => {
+		await expect(engine.getApproval(randomUUID())).rejects.toThrow("no approval");
+	});
+});

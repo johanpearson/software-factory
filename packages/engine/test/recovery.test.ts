@@ -7,6 +7,7 @@ import type { WorkflowEngine } from "../src/index.ts";
 import {
 	agentJob,
 	currentStep,
+	decideCurrent,
 	draftReviewDefinition,
 	eventTypes,
 	operator,
@@ -69,11 +70,7 @@ describe("crash and restart", () => {
 		// No engine runs here. A fresh one picks up where the stored state says the run is.
 		await withEngine(async (engine) => {
 			await engine.completeStep((await currentStep(db, runId)).id, { outcome: "done" }, worker);
-			await engine.completeStep(
-				(await currentStep(db, runId)).id,
-				{ outcome: "approved" },
-				operator,
-			);
+			await decideCurrent(engine, db, runId, "approved");
 		});
 		expect(await runRow(db, runId)).toMatchObject({ status: "succeeded" });
 	});
