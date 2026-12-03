@@ -24,7 +24,7 @@ The "Claude Code build" is the Cursor skill set plus an adapter document. While 
 
 1. Read in full: both plugin manifests, both subagents, the adapter doc, `bootstrap.ts`, `package.json`, `worktree-audit.sh`, `show-me-your-work/scripts/log.sh`, and **every file in the vendored subset** (36 skills + `typescript-best-practices/references/patterns.md`).
 2. Scanned all 148 markdown files for destructive commands, permission bypasses, merge/autonomy instructions, network installs, secrets and global configuration writes.
-3. Checked that vendored files are byte-identical to the reviewed copies (`cmp`).
+3. Checked that vendored files are byte-identical to the reviewed copies (`cmp`), apart from the flag removal described under "Model-invocable subset".
 
 Not read line by line: `statechart` (excluded), `watch-pr` TypeScript (excluded with `poteto-mode`), and `docs/guide` (not vendored).
 
@@ -59,6 +59,28 @@ No credential access, telemetry or hidden network calls were found in the vendor
 | `setup-pstack` | F4 |
 | `make-bot-ui`, `automate-me`, `ketchup`, `ketchup-video` | F3; Cursor Automations / Slack-specific |
 | `statechart`, `create-/maintain-(formal-)verification-skill`, `benchmark-checklist`, `recall`, `reflect`, `show-me-your-work`, `teach`, `bro`, `poteto-help` | Not needed yet, Cursor-specific (F7), or large unreviewed code; evaluate individually on need |
+
+## Model-invocable subset
+
+Upstream ships every skill as user-invoked only (F8). That was a safety finding, not a workflow choice, and in practice it meant the practices in `CLAUDE.md` were applied only when the operator remembered to type `/name`. On 2026-12-03 the operator decided to let the model invoke a small subset itself. `scripts/vendor-pstack.sh` removes the one line `disable-model-invocation: true` from these skills and fails if the line is missing:
+
+| Skill | Why it is safe and useful to auto-invoke |
+|---|---|
+| `architect` | Design before code on non-trivial work (`CLAUDE.md`) |
+| `tdd` | Its own description limits it to bug fixes with a cheap test path |
+| `technical-writing`, `unslop` | Docs, ADRs, PR and commit text |
+| `typescript-best-practices` | Every change here is TypeScript |
+| `principle-prove-it-works` | Verify against the real artefact before declaring done |
+| `principle-boundary-discipline` | Matches the Zod-at-the-boundary rule |
+
+Left user-invoked on purpose:
+
+- `principle-never-block-on-the-human` (F9): it pushes against milestone approvals.
+- `blast-radius`: runs real code and is costly; the operator runs it before risky merges.
+- `correct`, `sharpen`, `reframe`, `in-your-own-words`, `how`, `why`: explicit slash commands.
+- The other principles: situational, and each description in the skill list costs context in every session.
+
+The only difference from the reviewed copies is the removed flag line (checked with `git diff`: seven one-line deletions). Skill bodies are unchanged. The `CLAUDE.md` precedence rule still applies: these rules, the ADRs and the operator override any skill.
 
 ## Known gaps in the vendored subset
 
