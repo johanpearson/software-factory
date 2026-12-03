@@ -12,6 +12,7 @@ export {
 	DefinitionConflictError,
 	type EngineLogger,
 	type EngineOptions,
+	LeaseLostError,
 	NotFoundError,
 	WorkflowEngine,
 } from "./engine.ts";
@@ -24,3 +25,4 @@ export {
 	type RunStatus,
 	type StepStatus,
 } from "./reducer.ts";
+export { InvalidEnrolmentError } from "./workers.ts";

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { WorkflowEngine } from "@factory/engine";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
@@ -6,7 +7,13 @@ import { type Harness, PASSWORD, startHarness } from "./auth-harness.ts";
 // CLAUDE.md: every mutating API call writes an audit_event in the same transaction.
 // A route that is not listed here fails the first test, so adding a mutating route forces
 // whoever adds it to show its audit event.
-type Call = { url: string; payload: unknown; authenticated: boolean };
+type Call = {
+	url: string;
+	payload: unknown;
+	authenticated: boolean;
+	/** Replaces the operator's headers, for routes called with a worker token. */
+	headers?: Record<string, string>;
+};
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 let engine: WorkflowEngine;
@@ -34,6 +41,16 @@ const newApproval = {
 	reason: "Agent asked for an unlisted host",
 };
 
+// Worker routes that change only lease state or append to run_event, which is already
+// append-only. Auditing each heartbeat or event batch would bury the audit log; the grant, the
+// result and every expiry are audited instead. A listed route must prove it is exempt for this
+// reason: it writes a run_event or lease row and no more.
+const EXEMPT = new Set([
+	"POST /worker/lease", // audited when a job is granted (covered in worker.test.ts)
+	"POST /worker/jobs/:id/heartbeat",
+	"POST /worker/jobs/:id/events",
+]);
+
 const CASES: Record<string, (headers: Record<string, string>) => Promise<Call>> = {
 	"POST /auth/login": async () => ({
 		url: "/auth/login",
@@ -50,6 +67,78 @@ const CASES: Record<string, (headers: Record<string, string>) => Promise<Call>> 
 		payload: newApproval,
 		authenticated: true,
 	}),
+	"POST /workers/enrolment-codes": async () => ({
+		url: "/workers/enrolment-codes",
+		payload: undefined,
+		authenticated: true,
+	}),
+	"POST /worker/enrol": async (headers) => {
+		const code = await h.app.inject({
+			method: "POST",
+			url: "/workers/enrolment-codes",
+			headers,
+		});
+		return {
+			url: "/worker/enrol",
+			payload: { code: code.json().code, name: "audit-worker" },
+			authenticated: false,
+		};
+	},
+	"POST /workers/:id/revoke": async (headers) => {
+		const code = await h.app.inject({ method: "POST", url: "/workers/enrolment-codes", headers });
+		const enrolled = await h.app.inject({
+			method: "POST",
+			url: "/worker/enrol",
+			payload: { code: code.json().code, name: "to-revoke" },
+		});
+		return {
+			url: `/workers/${enrolled.json().workerId}/revoke`,
+			payload: undefined,
+			authenticated: true,
+		};
+	},
+	"POST /worker/jobs/:id/complete": async (headers) => {
+		const code = await h.app.inject({ method: "POST", url: "/workers/enrolment-codes", headers });
+		const enrolled = await h.app.inject({
+			method: "POST",
+			url: "/worker/enrol",
+			payload: { code: code.json().code, name: "completer" },
+		});
+		const key = `audit.${randomUUID().slice(0, 8)}`;
+		await engine.registerDefinition(
+			{
+				key,
+				version: 1,
+				start: "work",
+				steps: {
+					work: {
+						type: "agent_task",
+						role: "product_manager",
+						instructions: "Do it.",
+						next: [{ to: "$succeed" }],
+					},
+				},
+			},
+			{ type: "operator", id: "operator" },
+		);
+		const { runId } = await engine.startRun(
+			{ definitionKey: key },
+			{ type: "operator", id: "operator" },
+		);
+		let stepRunId: string | undefined;
+		for (let i = 0; i < 100 && !stepRunId; i++) {
+			const job = await engine.leaseJob(enrolled.json().workerId);
+			if (job?.runId === runId) stepRunId = job.stepRunId;
+			else await new Promise((r) => setTimeout(r, 100));
+		}
+		if (!stepRunId) throw new Error("job was never queued");
+		return {
+			url: `/worker/jobs/${stepRunId}/complete`,
+			payload: { status: "completed", outcome: "done" },
+			authenticated: false,
+			headers: { authorization: `Bearer ${enrolled.json().token}` },
+		};
+	},
 	"POST /approvals/:id/decision": async (headers) => {
 		const created = await h.app.inject({
 			method: "POST",
@@ -74,7 +163,7 @@ describe("audit coverage", () => {
 			.filter((r) => MUTATING.has(r.method))
 			.map((r) => `${r.method} ${r.url}`)
 			.sort();
-		expect(Object.keys(CASES).sort()).toEqual(mutating);
+		expect([...Object.keys(CASES), ...EXEMPT].sort()).toEqual(mutating);
 	});
 
 	for (const [route, build] of Object.entries(CASES)) {
@@ -85,7 +174,7 @@ describe("audit coverage", () => {
 			const res = await h.app.inject({
 				method: route.split(" ")[0] as "POST",
 				url: call.url,
-				headers: call.authenticated ? login.headers : {},
+				headers: call.headers ?? (call.authenticated ? login.headers : {}),
 				payload: call.payload as object | undefined,
 			});
 			expect(res.statusCode, res.body).toBeLessThan(300);

@@ -48,7 +48,9 @@ describe("default-deny", () => {
 	it("answers 401 on every other route and on unknown paths", async () => {
 		const h = await harness();
 		const id = "00000000-0000-4000-8000-000000000000";
-		const routes = h.app.routes.filter((r) => r.url !== "/health" && r.url !== "/auth/login");
+		// The other public routes are credential exchanges: login, and enrolment by one-time code.
+		const publicUrls = new Set(["/health", "/auth/login", "/worker/enrol"]);
+		const routes = h.app.routes.filter((r) => !publicUrls.has(r.url));
 		expect(routes.length).toBeGreaterThan(0);
 		for (const { method, url } of routes) {
 			if (method === "HEAD" || method === "OPTIONS") continue;

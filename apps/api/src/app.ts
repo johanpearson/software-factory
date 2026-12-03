@@ -2,7 +2,9 @@ import type { HealthResponse } from "@factory/contracts";
 import {
 	ArtefactVerificationError,
 	ForbiddenError,
+	InvalidEnrolmentError,
 	InvalidEventError,
+	LeaseLostError,
 	NotFoundError,
 } from "@factory/engine";
 import Fastify, { type FastifyInstance } from "fastify";
@@ -14,6 +16,7 @@ import {
 	installAuthGuard,
 	UnauthenticatedError,
 } from "./auth/index.ts";
+import { registerWorkerRoutes, type WorkerDeps } from "./worker-routes.ts";
 
 export interface RouteSummary {
 	method: string;
@@ -26,7 +29,8 @@ declare module "fastify" {
 	}
 }
 
-export interface AppDeps extends ApprovalsDeps {
+export interface AppDeps extends Omit<ApprovalsDeps, "engine">, Omit<WorkerDeps, "engine"> {
+	engine: ApprovalsDeps["engine"] & WorkerDeps["engine"];
 	auth: AuthModule;
 }
 
@@ -49,6 +53,13 @@ export function buildApp(deps?: AppDeps): FastifyInstance {
 		}
 		if (error instanceof CsrfError) {
 			return reply.code(403).send({ error: "csrf" });
+		}
+		if (error instanceof InvalidEnrolmentError) {
+			// One answer for unknown, used and expired, so a guesser learns nothing.
+			return reply.code(403).send({ error: "invalid_enrolment_code" });
+		}
+		if (error instanceof LeaseLostError) {
+			return reply.code(409).send({ error: "lease_lost", message: error.message });
 		}
 		if (error instanceof ForbiddenError) {
 			return reply.code(403).send({ error: "forbidden", message: error.message });
@@ -83,6 +94,7 @@ export function buildApp(deps?: AppDeps): FastifyInstance {
 	if (deps) {
 		deps.auth.registerRoutes(app);
 		registerApprovalRoutes(app, deps);
+		registerWorkerRoutes(app, deps);
 	}
 	return app;
 }

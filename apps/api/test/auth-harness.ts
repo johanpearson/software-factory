@@ -5,6 +5,8 @@ import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/app.ts";
 import {
 	createOperatorAuth,
+	createWorkerAuthenticate,
+	firstOf,
 	hashPassword,
 	LoginThrottle,
 	SESSION_COOKIE,
@@ -42,16 +44,21 @@ export interface Harness {
 export async function startHarness(appUrl: string, engine: WorkflowEngine): Promise<Harness> {
 	const clock = new Clock();
 	const db = createDb(appUrl);
+	const operatorAuth = createOperatorAuth({
+		handle: db,
+		passwordHash: await password,
+		totpSecret: TOTP_SECRET,
+		sessions: new SessionStore({ now: clock.date }),
+		throttle: new LoginThrottle({ now: clock.now }),
+		now: clock.now,
+	});
 	const app = buildApp({
 		engine,
-		auth: createOperatorAuth({
-			handle: db,
-			passwordHash: await password,
-			totpSecret: TOTP_SECRET,
-			sessions: new SessionStore({ now: clock.date }),
-			throttle: new LoginThrottle({ now: clock.now }),
-			now: clock.now,
-		}),
+		leasePollMs: 50,
+		auth: {
+			...operatorAuth,
+			authenticate: firstOf(operatorAuth.authenticate, createWorkerAuthenticate(engine)),
+		},
 	});
 	await app.ready();
 	return {

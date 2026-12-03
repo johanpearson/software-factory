@@ -11,3 +11,4 @@ export {
 	CsrfError,
 	UnauthenticatedError,
 } from "./types.ts";
+export { createWorkerAuthenticate, firstOf } from "./worker.ts";

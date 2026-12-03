@@ -1,0 +1,122 @@
+import { z } from "zod";
+
+// Wire contracts between the API and the pull-based worker (issue #10, 02 §3).
+
+export const WORKER_TOKEN_PREFIX = "fwt_";
+
+/** Longest a lease request may hold the connection open. Keeps proxies and timeouts out of play. */
+export const MAX_LEASE_WAIT_SECONDS = 25;
+
+export const WorkerCapabilities = z.strictObject({
+	os: z.string().max(64).optional(),
+	runtimeProfiles: z.array(z.string().max(100)).max(20).default([]),
+	tools: z.array(z.string().max(100)).max(50).default([]),
+});
+export type WorkerCapabilities = z.infer<typeof WorkerCapabilities>;
+
+export const EnrolmentCodeView = z.object({
+	// Shown once; only its hash is stored.
+	code: z.string(),
+	expiresAt: z.iso.datetime(),
+});
+export type EnrolmentCodeView = z.infer<typeof EnrolmentCodeView>;
+
+export const EnrolWorkerRequest = z.strictObject({
+	code: z.string().min(1).max(200),
+	name: z.string().trim().min(1).max(100),
+	capabilities: WorkerCapabilities.default({ runtimeProfiles: [], tools: [] }),
+});
+export type EnrolWorkerRequest = z.infer<typeof EnrolWorkerRequest>;
+
+export const EnrolWorkerResponse = z.object({
+	workerId: z.uuid(),
+	// Shown once; only its hash is stored.
+	token: z.string(),
+});
+export type EnrolWorkerResponse = z.infer<typeof EnrolWorkerResponse>;
+
+export const WorkerView = z.object({
+	id: z.uuid(),
+	name: z.string(),
+	capabilities: z.record(z.string(), z.unknown()),
+	enrolledAt: z.iso.datetime(),
+	lastHeartbeatAt: z.iso.datetime().nullable(),
+	revokedAt: z.iso.datetime().nullable(),
+});
+export type WorkerView = z.infer<typeof WorkerView>;
+
+export const LeaseRequest = z.strictObject({
+	waitSeconds: z.number().int().min(0).max(MAX_LEASE_WAIT_SECONDS).default(20),
+});
+export type LeaseRequest = z.infer<typeof LeaseRequest>;
+
+/** What the worker needs to run one step. `step` is the pinned step definition. */
+export const JobLease = z.object({
+	stepRunId: z.uuid(),
+	runId: z.uuid(),
+	stepKey: z.string(),
+	attempt: z.number().int().positive(),
+	step: z.unknown(),
+	runContext: z.record(z.string(), z.unknown()),
+	leaseExpiresAt: z.iso.datetime(),
+	// The worker must heartbeat well inside this window.
+	leaseSeconds: z.number().int().positive(),
+});
+export type JobLease = z.infer<typeof JobLease>;
+
+/** `job` is null when the wait ended with nothing to do; the worker polls again. */
+export const LeaseResponse = z.object({ job: JobLease.nullable() });
+export type LeaseResponse = z.infer<typeof LeaseResponse>;
+
+export const HeartbeatResponse = z.object({
+	leaseExpiresAt: z.iso.datetime(),
+	// The operator cancelled the run; stop and report `cancelled`.
+	cancelRequested: z.boolean(),
+});
+export type HeartbeatResponse = z.infer<typeof HeartbeatResponse>;
+
+export const workerEventKinds = [
+	"agent_message",
+	"tool_call",
+	"command_output",
+	"usage",
+	"note",
+] as const;
+
+const MAX_EVENT_DATA_BYTES = 64 * 1024;
+
+export const WorkerEvent = z.strictObject({
+	kind: z.enum(workerEventKinds),
+	data: z
+		.record(z.string(), z.unknown())
+		.refine((d) => JSON.stringify(d).length <= MAX_EVENT_DATA_BYTES, "event data too large"),
+});
+export type WorkerEvent = z.infer<typeof WorkerEvent>;
+
+export const PostEventsRequest = z.strictObject({
+	events: z.array(WorkerEvent).min(1).max(100),
+});
+export type PostEventsRequest = z.infer<typeof PostEventsRequest>;
+
+/** How the worker ended its attempt. Retries and routing stay with the engine. */
+export const JobResult = z.discriminatedUnion("status", [
+	z.strictObject({
+		status: z.literal("completed"),
+		outcome: z.string().min(1).max(100),
+		output: z.unknown().optional(),
+	}),
+	z.strictObject({
+		status: z.literal("failed"),
+		error: z.string().min(1).max(4000),
+		retryable: z.boolean().default(true),
+	}),
+	// The worker stopped because the heartbeat said `cancelRequested`.
+	z.strictObject({ status: z.literal("cancelled") }),
+]);
+export type JobResult = z.infer<typeof JobResult>;
+
+export const CompleteJobResponse = z.object({
+	applied: z.boolean(),
+	reason: z.string().optional(),
+});
+export type CompleteJobResponse = z.infer<typeof CompleteJobResponse>;
