@@ -6,6 +6,8 @@ import {
 	LeaseRequest,
 	type LeaseResponse,
 	PostEventsRequest,
+	ToolApprovalRequest,
+	type ToolApprovalStatus,
 } from "@factory/contracts";
 import { type Actor, ForbiddenError, type WorkflowEngine } from "@factory/engine";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -23,6 +25,8 @@ export interface WorkerDeps {
 		| "heartbeat"
 		| "recordWorkerEvents"
 		| "finishJob"
+		| "requestToolApproval"
+		| "getToolApproval"
 	>;
 	/** How often a waiting lease request looks for a job. Tests lower it. */
 	leasePollMs?: number;
@@ -109,6 +113,24 @@ export function registerWorkerRoutes(app: FastifyInstance, deps: WorkerDeps): vo
 		const body = PostEventsRequest.parse(request.body);
 		await engine.recordWorkerEvents(id, workerId, body.events);
 		return reply.code(204).send();
+	});
+
+	// The session wants a tool its profile does not pre-approve. The worker can ask and read the
+	// answer; only an operator session can decide (approvals routes).
+	app.post("/worker/jobs/:id/approvals", async (request, reply) => {
+		const workerId = workerIdOf(request);
+		const { id } = IdParams.parse(request.params);
+		const body = ToolApprovalRequest.parse(request.body);
+		const status: ToolApprovalStatus = await engine.requestToolApproval(id, workerId, body);
+		return reply.code(201).send(status);
+	});
+
+	app.get("/worker/jobs/:id/approvals/:approvalId", async (request) => {
+		const workerId = workerIdOf(request);
+		const { id, approvalId } = z
+			.object({ id: z.uuid(), approvalId: z.uuid() })
+			.parse(request.params);
+		return engine.getToolApproval(id, workerId, approvalId);
 	});
 
 	app.post("/worker/jobs/:id/complete", async (request) => {

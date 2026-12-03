@@ -139,6 +139,48 @@ const CASES: Record<string, (headers: Record<string, string>) => Promise<Call>> 
 			headers: { authorization: `Bearer ${enrolled.json().token}` },
 		};
 	},
+	"POST /worker/jobs/:id/approvals": async (headers) => {
+		const code = await h.app.inject({ method: "POST", url: "/workers/enrolment-codes", headers });
+		const enrolled = await h.app.inject({
+			method: "POST",
+			url: "/worker/enrol",
+			payload: { code: code.json().code, name: "asker" },
+		});
+		const key = `audit.${randomUUID().slice(0, 8)}`;
+		await engine.registerDefinition(
+			{
+				key,
+				version: 1,
+				start: "work",
+				steps: {
+					work: {
+						type: "agent_task",
+						role: "product_manager",
+						instructions: "Do it.",
+						next: [{ to: "$succeed" }],
+					},
+				},
+			},
+			{ type: "operator", id: "operator" },
+		);
+		const { runId } = await engine.startRun(
+			{ definitionKey: key },
+			{ type: "operator", id: "operator" },
+		);
+		let stepRunId: string | undefined;
+		for (let i = 0; i < 100 && !stepRunId; i++) {
+			const job = await engine.leaseJob(enrolled.json().workerId);
+			if (job?.runId === runId) stepRunId = job.stepRunId;
+			else await new Promise((r) => setTimeout(r, 100));
+		}
+		if (!stepRunId) throw new Error("job was never queued");
+		return {
+			url: `/worker/jobs/${stepRunId}/approvals`,
+			payload: { tool: "WebFetch", summary: "fetch https://example.com" },
+			authenticated: false,
+			headers: { authorization: `Bearer ${enrolled.json().token}` },
+		};
+	},
 	"POST /approvals/:id/decision": async (headers) => {
 		const created = await h.app.inject({
 			method: "POST",

@@ -25,6 +25,8 @@ export type EngineEvent =
 	| { type: "start" }
 	| { type: "step_completed"; stepRunId: string; outcome: string; output?: unknown }
 	| { type: "step_failed"; stepRunId: string; error: string; retryable: boolean }
+	// A usage limit stopped the attempt. Not a failure: the step runs again after the delay.
+	| { type: "step_paused"; stepRunId: string; reason: string; delaySeconds: number }
 	| { type: "deadline_reached"; stepRunId: string }
 	| { type: "cancel_requested"; reason: string }
 	| { type: "cancel_acknowledged"; stepRunId: string };
@@ -39,7 +41,7 @@ export type Decision =
 	| {
 			kind: "apply";
 			closeStep?: {
-				status: "succeeded" | "failed" | "cancelled";
+				status: "succeeded" | "failed" | "cancelled" | "paused";
 				output?: unknown;
 				error?: string;
 			};
@@ -123,6 +125,29 @@ export function decide(def: WorkflowDefinition, run: RunState, event: EngineEven
 				closeStep: { status: "cancelled" },
 				next: { kind: "end", status: "cancelled" },
 			};
+
+		case "step_paused": {
+			if (step.type !== "agent_task") return ignore(`${step.type} steps cannot pause`);
+			if (run.status === "cancelling") {
+				return {
+					kind: "apply",
+					closeStep: { status: "cancelled", error: event.reason },
+					next: { kind: "end", status: "cancelled" },
+				};
+			}
+			return {
+				kind: "apply",
+				closeStep: { status: "paused", error: event.reason },
+				// `retry: true` only labels the event; priorFailures ignores paused attempts, so
+				// pausing never uses up the step's retries.
+				next: {
+					kind: "enter",
+					stepKey: current.stepKey,
+					delaySeconds: event.delaySeconds,
+					retry: true,
+				},
+			};
+		}
 
 		case "step_failed":
 		case "deadline_reached": {

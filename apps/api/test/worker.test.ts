@@ -265,3 +265,111 @@ describe("revocation over HTTP", () => {
 		expect(after.statusCode).toBe(401);
 	});
 });
+
+describe("usage, pause and tool approvals over HTTP", () => {
+	const usage = {
+		billingType: "subscription",
+		provider: "anthropic",
+		runtimeProfile: "claude-code/subscription",
+		inputTokens: 1,
+		outputTokens: 2,
+		cacheReadTokens: 0,
+		cacheWriteTokens: 0,
+		estimatedCostUsd: 0.01,
+		durationMs: 100,
+		success: true,
+	};
+
+	it("records usage and rejects a malformed usage event", async () => {
+		const { headers } = await enrol();
+		const job = await leaseOver(headers, await queueRun());
+		const url = `/worker/jobs/${job.stepRunId}/events`;
+		const bad = await h.app.inject({
+			method: "POST",
+			url,
+			headers,
+			payload: { events: [{ kind: "usage", data: { inputTokens: 5 } }] },
+		});
+		expect(bad.statusCode).toBe(400);
+		const ok = await h.app.inject({
+			method: "POST",
+			url,
+			headers,
+			payload: { events: [{ kind: "usage", data: usage }] },
+		});
+		expect(ok.statusCode, ok.body).toBe(204);
+		const { rows } = await owner.query(
+			"select billing_type, billed_cost from usage_record where step_run_id = $1",
+			[job.stepRunId],
+		);
+		expect(rows).toEqual([{ billing_type: "subscription", billed_cost: null }]);
+	});
+
+	it("pauses a job instead of failing it", async () => {
+		const { headers } = await enrol();
+		const runId = await queueRun();
+		const job = await leaseOver(headers, runId);
+		const res = await h.app.inject({
+			method: "POST",
+			url: `/worker/jobs/${job.stepRunId}/complete`,
+			headers,
+			payload: {
+				status: "paused",
+				reason: "Pro limit",
+				resumeAt: new Date(Date.now() + 3600_000).toISOString(),
+			},
+		});
+		expect(res.json()).toEqual({ applied: true });
+		const { rows } = await owner.query(
+			"select status from step_run where run_id = $1 order by attempt",
+			[runId],
+		);
+		expect(rows.map((r) => r.status)).toEqual(["paused", "queued"]);
+	});
+
+	it("lets a worker ask for a tool and read the operator's answer, but not decide it", async () => {
+		const { headers } = await enrol();
+		const job = await leaseOver(headers, await queueRun());
+		const asked = await h.app.inject({
+			method: "POST",
+			url: `/worker/jobs/${job.stepRunId}/approvals`,
+			headers,
+			payload: { tool: "WebFetch", summary: "fetch https://example.com" },
+		});
+		expect(asked.statusCode, asked.body).toBe(201);
+		const { approvalId } = asked.json() as { approvalId: string };
+
+		const selfApprove = await h.app.inject({
+			method: "POST",
+			url: `/approvals/${approvalId}/decision`,
+			headers,
+			payload: { decision: "approved", reason: "me" },
+		});
+		expect(selfApprove.statusCode).toBe(403);
+
+		const decided = await h.app.inject({
+			method: "POST",
+			url: `/approvals/${approvalId}/decision`,
+			headers: operatorHeaders,
+			payload: { decision: "rejected", reason: "not needed" },
+		});
+		expect(decided.statusCode, decided.body).toBe(200);
+
+		const status = await h.app.inject({
+			method: "GET",
+			url: `/worker/jobs/${job.stepRunId}/approvals/${approvalId}`,
+			headers,
+		});
+		expect(status.json()).toEqual({ approvalId, status: "rejected", decisionReason: "not needed" });
+	});
+
+	it("rejects an operator session on the tool-approval routes", async () => {
+		const res = await h.app.inject({
+			method: "POST",
+			url: `/worker/jobs/${randomUUID()}/approvals`,
+			headers: operatorHeaders,
+			payload: { tool: "WebFetch", summary: "x" },
+		});
+		expect(res.statusCode).toBe(403);
+	});
+});

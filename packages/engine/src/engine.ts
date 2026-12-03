@@ -3,6 +3,7 @@
 // Durability rule (CLAUDE.md): each transition, its run_event rows, any audit_event and any job
 // enqueue happen in ONE transaction. pg-boss sends through the transaction's connection, so a
 // rollback also drops the job. Transitions on a run are serialised by locking its row.
+
 import type {
 	ApprovalView,
 	CreateApprovalRequest,
@@ -13,11 +14,14 @@ import type {
 	JobLease,
 	JobResult,
 	Step,
+	ToolApprovalRequest,
+	ToolApprovalStatus,
 	WorkerEvent,
 	WorkerView,
 	WorkflowDefinition,
 	WorkflowDefinitionInput,
 } from "@factory/contracts";
+import { DEFAULT_PAUSE_SECONDS, MAX_PAUSE_SECONDS, MIN_PAUSE_SECONDS } from "@factory/contracts";
 import {
 	type actorTypes,
 	approval,
@@ -28,6 +32,7 @@ import {
 	runEvent,
 	schema,
 	stepRun,
+	usageRecord,
 	worker,
 	workflowDefinition,
 	workflowRun,
@@ -618,13 +623,15 @@ export class WorkflowEngine {
 			const [latest, ...earlier] = attempts;
 			if (latest) {
 				// Retries of this visit are the failed attempts directly before the latest one.
-				const firstNonFailed = earlier.findIndex((a) => a.status !== "failed");
+				// A paused attempt is neither a failure nor the end of the streak.
+				const settled = earlier.filter((a) => a.status !== "paused");
+				const firstNonFailed = settled.findIndex((a) => a.status !== "failed");
 				current = {
 					id: latest.id,
 					stepKey: run.currentStepKey,
 					attempt: latest.attempt,
 					status: latest.status as StepStatus,
-					priorFailures: firstNonFailed === -1 ? earlier.length : firstNonFailed,
+					priorFailures: firstNonFailed === -1 ? settled.length : firstNonFailed,
 				};
 			}
 		}
@@ -664,6 +671,17 @@ export class WorkflowEngine {
 				attempt: current.attempt,
 			});
 			if (status === "cancelled") await this.#withdrawStep(tx, def, current);
+			// The session that asked is gone, so nobody is waiting for these answers.
+			await db
+				.update(approval)
+				.set({ status: "cancelled" })
+				.where(
+					and(
+						eq(approval.status, "pending"),
+						eq(approval.kind, "sensitive_permission"),
+						sql`${approval.context}->>'stepRunId' = ${current.id}`,
+					),
+				);
 		}
 
 		const { next } = decision;
@@ -968,6 +986,33 @@ export class WorkflowEngine {
 					payload: e.data,
 				})),
 			);
+			// Every AI session yields a usage row, subscription ones included (invariant 4). It
+			// shares the event's transaction so the log and the meter cannot disagree.
+			const usage = events.flatMap((e) => (e.kind === "usage" ? [e.data] : []));
+			if (usage.length > 0) {
+				await db.insert(usageRecord).values(
+					usage.map((u) => ({
+						runId: target.runId,
+						stepRunId,
+						workerId,
+						billingType: u.billingType,
+						provider: u.provider,
+						model: u.model,
+						runtimeProfile: u.runtimeProfile,
+						role: u.role,
+						inputTokens: u.inputTokens,
+						outputTokens: u.outputTokens,
+						cacheReadTokens: u.cacheReadTokens,
+						cacheWriteTokens: u.cacheWriteTokens,
+						// Notional for subscription sessions; never recorded as billed.
+						estimatedCost: u.estimatedCostUsd.toFixed(6),
+						billedCost: u.billingType === "subscription" ? null : u.estimatedCostUsd.toFixed(6),
+						durationMs: u.durationMs,
+						success: u.success,
+						error: u.error,
+					})),
+				);
+			}
 		});
 	}
 
@@ -998,22 +1043,98 @@ export class WorkflowEngine {
 							};
 						case "cancelled":
 							return { type: "cancel_acknowledged", stepRunId };
+						case "paused":
+							return {
+								type: "step_paused",
+								stepRunId,
+								reason: result.reason,
+								delaySeconds: this.#pauseDelaySeconds(result.resumeAt),
+							};
 					}
 				},
 				false,
 			);
-			await endLease(
-				tx.db,
-				lease.id,
-				this.#now(),
-				result.status === "completed"
-					? "completed"
-					: result.status === "failed"
-						? "failed"
-						: "cancelled",
-			);
+			await endLease(tx.db, lease.id, this.#now(), LEASE_END_REASON[result.status]);
 			await this.#boss.complete(AGENT_TASK_QUEUE, lease.jobId, null, tx.queue);
 			return applied;
+		});
+	}
+
+	/** Seconds until a paused step runs again, kept inside sane bounds. */
+	#pauseDelaySeconds(resumeAt: string | undefined): number {
+		if (!resumeAt) return DEFAULT_PAUSE_SECONDS;
+		const seconds = Math.ceil((new Date(resumeAt).getTime() - this.#now().getTime()) / 1000);
+		return Math.min(MAX_PAUSE_SECONDS, Math.max(MIN_PAUSE_SECONDS, seconds));
+	}
+
+	/**
+	 * A session asks to use a tool its profile does not pre-approve. This only creates the
+	 * approval; nothing here, and no worker credential, can decide it. The approval hangs off
+	 * the run, not the step, because deciding a step-bound approval completes the step.
+	 */
+	async requestToolApproval(
+		stepRunId: string,
+		workerId: string,
+		input: ToolApprovalRequest,
+	): Promise<ToolApprovalStatus> {
+		const actor: Actor = { type: "worker", id: workerId };
+		return this.#transaction(async ({ db }) => {
+			await this.#liveLease(db, stepRunId, workerId);
+			const [target] = await db
+				.select({ runId: stepRun.runId })
+				.from(stepRun)
+				.where(eq(stepRun.id, stepRunId));
+			if (!target) throw new NotFoundError(`no step run ${stepRunId}`);
+			const now = this.#now();
+			const [created] = await db
+				.insert(approval)
+				.values({
+					kind: "sensitive_permission",
+					risk: input.risk,
+					requestedAction: `${input.tool}: ${input.summary}`,
+					reason: `The agent session asked to use ${input.tool}, which its tool profile does not pre-approve.`,
+					context: { stepRunId, tool: input.tool, workerId },
+					runId: target.runId,
+					expiresAt: new Date(now.getTime() + TOOL_APPROVAL_TTL_SECONDS * 1000),
+				})
+				.returning({ id: approval.id });
+			if (!created) throw new Error("approval insert returned nothing");
+			await event(db, target.runId, stepRunId, "approval.requested", {
+				approvalId: created.id,
+				tool: input.tool,
+			});
+			await audit(db, actor, "approval.requested", "approval", created.id, {
+				kind: "sensitive_permission",
+				risk: input.risk,
+				tool: input.tool,
+			});
+			return { approvalId: created.id, status: "pending", decisionReason: null };
+		});
+	}
+
+	/** What the operator decided about a tool request. Only the requesting step may ask. */
+	async getToolApproval(
+		stepRunId: string,
+		workerId: string,
+		approvalId: string,
+	): Promise<ToolApprovalStatus> {
+		return this.#transaction(async ({ db }) => {
+			await this.#liveLease(db, stepRunId, workerId);
+			const [row] = await db
+				.select()
+				.from(approval)
+				.where(
+					and(eq(approval.id, approvalId), sql`${approval.context}->>'stepRunId' = ${stepRunId}`),
+				)
+				.for("update");
+			if (!row) throw new NotFoundError(`no approval ${approvalId} for this step`);
+			let status = row.status;
+			if (status === "pending" && row.expiresAt && row.expiresAt <= this.#now()) {
+				await db.update(approval).set({ status: "expired" }).where(eq(approval.id, row.id));
+				await audit(db, SYSTEM, "approval.expired", "approval", row.id, {});
+				status = "expired";
+			}
+			return { approvalId: row.id, status, decisionReason: row.decisionReason };
 		});
 	}
 
@@ -1160,6 +1281,16 @@ export class WorkflowEngine {
 function requireOperator(actor: Actor, what: string): void {
 	if (actor.type !== "operator") throw new ForbiddenError(`${actor.type} actors cannot ${what}`);
 }
+
+const LEASE_END_REASON = {
+	completed: "completed",
+	failed: "failed",
+	cancelled: "cancelled",
+	paused: "paused",
+} as const satisfies Record<JobResult["status"], (typeof leaseEndReasons)[number]>;
+
+/** How long an operator has to answer a tool request before the session gives up. */
+const TOOL_APPROVAL_TTL_SECONDS = 30 * 60;
 
 function endLease(db: Db, leaseId: string, now: Date, reason: (typeof leaseEndReasons)[number]) {
 	return db
