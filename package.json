@@ -14,7 +14,8 @@
 		"check": "pnpm lint && pnpm typecheck && pnpm test",
 		"db:up": "docker compose up -d postgres",
 		"db:down": "docker compose down",
-		"db:migrate": "pnpm --filter @factory/db migrate"
+		"db:migrate": "pnpm --filter @factory/db migrate",
+		"e2e": "pnpm --filter @factory/web e2e"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.6.9",
