@@ -120,3 +120,24 @@ export const CompleteJobResponse = z.object({
 	reason: z.string().optional(),
 });
 export type CompleteJobResponse = z.infer<typeof CompleteJobResponse>;
+
+/**
+ * One agent session's usage, posted as a `usage` event. Subscription sessions carry a notional
+ * cost only (`costBasis: "list"`), never a billed one (domain model invariant 4).
+ */
+export const UsageReport = z.strictObject({
+	billingType: z.enum(["subscription", "metered"]),
+	provider: z.string().min(1),
+	runtimeProfile: z.string().min(1),
+	role: z.string().optional(),
+	model: z.string().optional(),
+	inputTokens: z.int().min(0),
+	outputTokens: z.int().min(0),
+	cacheReadTokens: z.int().min(0),
+	cacheWriteTokens: z.int().min(0),
+	estimatedCostUsd: z.number().min(0),
+	durationMs: z.int().min(0),
+	success: z.boolean(),
+	error: z.string().optional(),
+});
+export type UsageReport = z.infer<typeof UsageReport>;
