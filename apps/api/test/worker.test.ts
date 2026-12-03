@@ -373,3 +373,30 @@ describe("usage, pause and tool approvals over HTTP", () => {
 		expect(res.statusCode).toBe(403);
 	});
 });
+
+describe("lease long-poll over a real socket", () => {
+	// app.inject never emits a request "close" the way a real connection does, so the
+	// in-process tests above cannot see a premature return.
+	it("holds an empty lease request until the wait ends instead of returning at once", async () => {
+		const { headers } = await enrol("socket");
+		// Other tests may leave queued jobs; drain them so this lease finds nothing.
+		for (let i = 0; i < 100; i++) {
+			const drain = await h.app.inject({
+				method: "POST",
+				url: "/worker/lease",
+				headers,
+				payload: { waitSeconds: 0 },
+			});
+			if (!LeaseResponse.parse(drain.json()).job) break;
+		}
+		const address = await h.app.listen({ port: 0, host: "127.0.0.1" });
+		const started = Date.now();
+		const res = await fetch(`${address}/worker/lease`, {
+			method: "POST",
+			headers: { ...headers, "content-type": "application/json" },
+			body: JSON.stringify({ waitSeconds: 2 }),
+		});
+		expect(LeaseResponse.parse(await res.json()).job).toBeNull();
+		expect(Date.now() - started).toBeGreaterThanOrEqual(1500);
+	});
+});
