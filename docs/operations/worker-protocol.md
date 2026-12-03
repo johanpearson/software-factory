@@ -35,6 +35,25 @@ The worker only asks and reads. Only an operator session can decide, so a worker
 
 When the Pro plan's limit stops a session, finish the job with `{ status: "paused", reason, resumeAt? }`. The engine marks the attempt `paused` and queues a new one for `resumeAt`, clamped to between 1 minute and 7 days (30 minutes if absent). A pause does not use up the step's retries.
 
+## What the worker does with a job
+
+`pnpm --filter @factory/worker start` leases one job at a time and runs it:
+
+1. Parse the leased step and look up the role's tool profile (`apps/worker/src/runtime/roles.ts`). An unknown role fails the job without a retry.
+2. Create or reuse the run's git worktree on `factory/run-<runId>` under `FACTORY_WORKSPACES_DIR`.
+3. Start an Agent SDK session in it, with the profile's tools, the sandbox and the read-deny list.
+4. Heartbeat every third of the lease time, send events in batches, and ask the operator when the session wants a tool the profile does not pre-approve.
+5. Report `completed`, `failed`, `cancelled` or `paused`, and stop without reporting if the API says the lease is lost.
+
+For a step with more than one outcome, the agent must end its last message with `OUTCOME: <name>`. A missing or unknown name fails the job without a retry.
+
+| Variable | Meaning |
+|---|---|
+| `FACTORY_API_URL` | API base URL. Default `http://localhost:4000`. |
+| `FACTORY_WORKER_TOKEN` | Token from enrolment. Required. |
+| `FACTORY_REPO_DIR` | Absolute path of the product repository checkout. Required. |
+| `FACTORY_WORKSPACES_DIR` | Absolute path for worktrees. Default `~/factory/workspaces`. |
+
 ## What happens when things go wrong
 
 - **No heartbeat in time.** The API ends the lease and fails the attempt as retryable. The step's retry policy then decides: a new attempt is queued, or the run fails. A late result from the old holder gets `409 lease_lost` and changes nothing.
