@@ -13,6 +13,8 @@ import type {
 	HeartbeatResponse,
 	JobLease,
 	JobResult,
+	RunDetail,
+	RunSummary,
 	Step,
 	ToolApprovalRequest,
 	ToolApprovalStatus,
@@ -59,6 +61,7 @@ import {
 	type RunStatus,
 	type StepStatus,
 } from "./reducer.ts";
+import { loadRunDetail, loadRuns } from "./runs.ts";
 import {
 	DEFAULT_ENROLMENT_TTL_SECONDS,
 	enrol,
@@ -367,6 +370,21 @@ export class WorkflowEngine {
 			if (!view) throw new Error("created approval not found");
 			return view;
 		});
+	}
+
+	async listRuns(filter: { status?: string; limit?: number } = {}): Promise<RunSummary[]> {
+		return this.#read((db) =>
+			loadRuns(db, {
+				where: filter.status ? eq(workflowRun.status, filter.status) : undefined,
+				limit: filter.limit ?? 50,
+			}),
+		);
+	}
+
+	async getRun(runId: string): Promise<RunDetail> {
+		const detail = await this.#read((db) => loadRunDetail(db, runId));
+		if (!detail) throw new NotFoundError(`no run ${runId}`);
+		return detail;
 	}
 
 	async listApprovals(filter: { status?: string } = {}): Promise<ApprovalView[]> {
@@ -1254,6 +1272,16 @@ export class WorkflowEngine {
 		const def = parseDefinition(row.definition);
 		this.#definitions.set(id, def);
 		return def;
+	}
+
+	/** Runs a read-only query on a pooled connection, outside any transaction. */
+	async #read<T>(fn: (db: Db) => Promise<T>): Promise<T> {
+		const client = await this.#pool.connect();
+		try {
+			return await fn(drizzle(client, { schema }));
+		} finally {
+			client.release();
+		}
 	}
 
 	async #transaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
