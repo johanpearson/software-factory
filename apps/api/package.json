@@ -8,7 +8,8 @@
 		"typecheck": "tsc -p tsconfig.json",
 		"test": "vitest run",
 		"auth:setup": "tsx src/auth-setup.ts",
-		"seed:demo": "tsx --env-file-if-exists=../../.env src/seed-demo.ts"
+		"seed:demo": "tsx --env-file-if-exists=../../.env src/seed-demo.ts",
+		"worker:code": "tsx --env-file-if-exists=../../.env src/worker-code.ts"
 	},
 	"dependencies": {
 		"@factory/contracts": "workspace:*",

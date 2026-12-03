@@ -75,4 +75,7 @@ Every change goes on a branch and through a PR with auto-merge (`gh pr merge --a
 | `pnpm --filter @factory/api auth:setup` | Generate the operator password hash and TOTP secret for `.env` ([docs](docs/operations/operator-login.md)) |
 | `pnpm --filter @factory/api dev` | API on http://127.0.0.1:4000 |
 | `pnpm --filter @factory/web dev` | Dashboard on http://127.0.0.1:5173 (proxies `/api` to the API) |
-| `pnpm --filter @factory/worker start` | Worker (run inside WSL2 for real jobs); refuses to start if billing-override variables are set |
+| `pnpm --filter @factory/api worker:code` | Print a one-time worker enrolment code |
+| `pnpm --filter @factory/worker enrol` | Exchange that code for a worker token; saved to `~/.factory/worker.env` (run in WSL) |
+| `scripts/worker-wsl.ps1` | Start the worker in WSL2 from Windows with a minimal environment ([setup](docs/operations/worker-setup-wsl2.md#8-enrol-the-worker-and-start-it)) |
+| `pnpm --filter @factory/worker start` | The worker process itself; the launcher calls this. Refuses to start if billing-override variables are set |
