@@ -60,3 +60,15 @@ export const RunDetail = z.object({
 	artefacts: z.array(ArtefactRef.extend({ title: z.string().nullable() })),
 });
 export type RunDetail = z.infer<typeof RunDetail>;
+
+/** Start a run on a definition. `version` defaults to the latest. */
+export const StartRunRequest = z.strictObject({
+	definitionKey: z.string().min(1).max(200),
+	version: z.int().positive().optional(),
+	// What the workflow's steps may read, for example the idea id.
+	context: z.record(z.string(), z.unknown()).default({}),
+});
+export type StartRunRequest = z.infer<typeof StartRunRequest>;
+
+export const StartRunResponse = z.object({ runId: z.uuid() });
+export type StartRunResponse = z.infer<typeof StartRunResponse>;

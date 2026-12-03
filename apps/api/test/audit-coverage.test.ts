@@ -181,6 +181,26 @@ const CASES: Record<string, (headers: Record<string, string>) => Promise<Call>> 
 			headers: { authorization: `Bearer ${enrolled.json().token}` },
 		};
 	},
+	"POST /runs": async () => {
+		const key = `audit.${randomUUID().slice(0, 8)}`;
+		await engine.registerDefinition(
+			{
+				key,
+				version: 1,
+				start: "work",
+				steps: {
+					work: {
+						type: "agent_task",
+						role: "product_manager",
+						instructions: "Do it.",
+						next: [{ to: "$succeed" }],
+					},
+				},
+			},
+			{ type: "operator", id: "operator" },
+		);
+		return { url: "/runs", payload: { definitionKey: key }, authenticated: true };
+	},
 	"POST /approvals/:id/decision": async (headers) => {
 		const created = await h.app.inject({
 			method: "POST",
