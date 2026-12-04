@@ -9,6 +9,8 @@ Use this to click through the dashboard by hand. The automated version is `pnpm 
 
 ## Start it
 
+First time: run `pnpm bootstrap`. It does the `.env`, database and operator-login steps for you, then lists what is still manual. `pnpm doctor` re-checks the setup at any time and changes nothing. The manual steps below stay valid if you prefer them.
+
 Run each command in its own terminal, from the repository root.
 
 1. `pnpm db:up`
