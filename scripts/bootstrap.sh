@@ -12,7 +12,14 @@ pnpm db:up
 docker compose up -d --wait postgres
 pnpm db:migrate
 
-if grep -qE "^OPERATOR_PASSWORD_HASH=" .env && grep -qE "^OPERATOR_TOTP_SECRET=" .env; then
+has_hash=0; has_totp=0
+grep -qE "^OPERATOR_PASSWORD_HASH=" .env && has_hash=1
+grep -qE "^OPERATOR_TOTP_SECRET=" .env && has_totp=1
+if [ "$has_hash" -ne "$has_totp" ]; then
+  # Appending a second pair would duplicate a key and replace the authenticator entry.
+  echo "bootstrap: .env has only one of OPERATOR_PASSWORD_HASH and OPERATOR_TOTP_SECRET. Fix it by hand (or remove both and re-run); nothing was changed." >&2
+  exit 1
+elif [ "$has_hash" -eq 1 ]; then
   echo "bootstrap: operator login already in .env, leaving it alone"
 else
   # tee keeps the password prompt interactive. The capture holds secrets, so it is
