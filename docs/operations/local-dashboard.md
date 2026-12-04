@@ -41,6 +41,14 @@ $env:E2E_API_PORT = "4100"; $env:E2E_WEB_PORT = "5273"; pnpm e2e
 
 Any two free ports work. The variables last only for that PowerShell window, and nothing goes in `.env`. CI uses the defaults.
 
+## Start over with an empty database
+
+The audit and event tables are append-only, so you cannot delete demo data. To get a clean slate, run `pnpm db:reset`. It stops Postgres, deletes its Docker volume, starts it again and runs the migrations.
+
+- It asks you to type `reset` first. `pnpm db:reset -- --yes` skips the question.
+- It refuses to run unless `DATABASE_URL` points at `localhost`, `127.0.0.1` or `::1`.
+- Everything is lost, including the worker enrolment. Run `pnpm --filter @factory/api worker:code` and then `pnpm --filter @factory/worker enrol` (in WSL) again.
+
 ## If something fails
 
 | Symptom | Cause |
