@@ -26,3 +26,9 @@ ADR 0002 chose our own workflow engine on Postgres, pending a one-day DBOS spike
 - A pg-boss upgrade needs `pnpm db:migrate` before the API starts; the API refuses to start against an older queue schema.
 - Run statuses gained `cancelling` and approval statuses gained `cancelled` (migration `0002`). `paused`, `retrying` and `waiting_external` from 07 are added when a step type needs them.
 - Step types other than `agent_task` and `approval` are added as later phases need them.
+
+## Addendum: artefacts and `bind` (issue #43)
+
+An `agent_task` step may declare `produces` (artefact type and path glob). When such a step completes, the worker has committed those files and reports them: repo, path, commit SHA and content hash. The engine stores them as `artefact` rows with the run and step run, and fails the step, without a retry, if the report does not match the declared types.
+
+An `approval` step may name that step in `bind`. When the run reaches the approval, the engine binds the exact artefacts the named step's latest successful attempt reported. If the content changes before the decision, the approval is invalidated and requested again (ADR 0007). A `bind` must name an `agent_task` step that declares `produces`; the definition is rejected otherwise.

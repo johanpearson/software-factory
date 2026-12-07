@@ -19,6 +19,11 @@ describe("workflow definitions", () => {
 		expect(def.steps.draft).toMatchObject({ outcomes: ["done"], deadlineSeconds: 3600 });
 	});
 
+	it("leaves an approval step without bind as it was, so stored definitions keep their hash", () => {
+		const def = parseDefinition(draftReviewDefinition("test.nobind"));
+		expect("bind" in (def.steps.review ?? {})).toBe(false);
+	});
+
 	it("rejects unknown targets, unrouted outcomes, unreachable steps and a missing start", () => {
 		expect(
 			issues({

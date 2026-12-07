@@ -59,6 +59,50 @@ export async function bindArtefacts(db: Db, approvalId: string, refs: ArtefactRe
 	}
 }
 
+/**
+ * Records what a worker committed for one step run. A repeat of the same commit (a retry that
+ * made no new commit, or a second visit with unchanged content) is the same artefact, so the row
+ * moves to the latest step run, which is what `artefactsOfStepRun` reads. A different hash for
+ * the same commit cannot be true, so it is refused.
+ */
+export async function recordArtefacts(
+	db: Db,
+	runId: string,
+	stepRunId: string,
+	refs: readonly ArtefactRef[],
+) {
+	for (const ref of refs) {
+		const [row] = await db
+			.insert(artefact)
+			.values({ ...ref, runId, stepRunId })
+			.onConflictDoUpdate({
+				target: [artefact.repo, artefact.path, artefact.commitSha],
+				set: { runId, stepRunId },
+				setWhere: eq(artefact.contentHash, ref.contentHash),
+			})
+			.returning({ id: artefact.id });
+		if (!row) {
+			throw new ArtefactVerificationError(
+				`${ref.repo}:${ref.path}@${ref.commitSha} is already recorded with a different content hash`,
+			);
+		}
+	}
+}
+
+export async function artefactsOfStepRun(db: Db, stepRunId: string): Promise<ArtefactRef[]> {
+	return db
+		.select({
+			type: artefact.type,
+			repo: artefact.repo,
+			path: artefact.path,
+			commitSha: artefact.commitSha,
+			contentHash: artefact.contentHash,
+		})
+		.from(artefact)
+		.where(eq(artefact.stepRunId, stepRunId))
+		.orderBy(artefact.repo, artefact.path);
+}
+
 export async function boundArtefacts(db: Db, approvalId: string): Promise<ArtefactRef[]> {
 	return db
 		.select({
