@@ -51,7 +51,7 @@ export function draftReviewDefinition(key: string, version = 1) {
 				next: [
 					{ when: { outcome: "approved" }, to: "$succeed" },
 					{ when: { outcome: "changes_requested" }, to: "draft" },
-					{ when: { outcome: "rejected" }, to: "$fail" },
+					{ when: { outcome: "rejected" }, to: "$reject" },
 				],
 			},
 		},

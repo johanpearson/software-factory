@@ -24,7 +24,7 @@ const approvalOnly = {
 			next: [
 				{ when: { outcome: "approved" }, to: "$succeed" },
 				{ when: { outcome: "changes_requested" }, to: "review" },
-				{ when: { outcome: "rejected" }, to: "$fail" },
+				{ when: { outcome: "rejected" }, to: "$reject" },
 			],
 		},
 	},
@@ -60,7 +60,7 @@ const agentThenApproval = {
 			next: [
 				{ when: { outcome: "approved" }, to: "$succeed" },
 				{ when: { outcome: "changes_requested" }, to: "write" },
-				{ when: { outcome: "rejected" }, to: "$fail" },
+				{ when: { outcome: "rejected" }, to: "$reject" },
 			],
 		},
 	},
@@ -97,7 +97,7 @@ const artefactThenApproval = {
 			next: [
 				{ when: { outcome: "approved" }, to: "$succeed" },
 				{ when: { outcome: "changes_requested" }, to: "write" },
-				{ when: { outcome: "rejected" }, to: "$fail" },
+				{ when: { outcome: "rejected" }, to: "$reject" },
 			],
 		},
 	},

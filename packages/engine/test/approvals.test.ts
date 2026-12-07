@@ -119,7 +119,7 @@ describe("deciding an approval", () => {
 
 		const b = await runAtApproval();
 		await engine.decideApproval(b.approvalId, { decision: "rejected", reason: "no" }, operator);
-		expect(await runRow(db, b.runId)).toMatchObject({ status: "failed" });
+		expect(await runRow(db, b.runId)).toMatchObject({ status: "rejected" });
 	});
 
 	it("decides only once", async () => {

@@ -60,4 +60,4 @@ steps:
       - when: { outcome: changes_requested }
         to: assess
       - when: { outcome: rejected }
-        to: $fail
+        to: $reject

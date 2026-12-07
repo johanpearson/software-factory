@@ -9,6 +9,7 @@ export const RunStatus = z.enum([
 	"cancelling",
 	"succeeded",
 	"failed",
+	"rejected",
 	"cancelled",
 ]);
 export type RunStatus = z.infer<typeof RunStatus>;

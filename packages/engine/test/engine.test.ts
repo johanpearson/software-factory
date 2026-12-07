@@ -104,11 +104,12 @@ describe("a run through agent_task and approval", () => {
 		expect(await runRow(db, runId)).toMatchObject({ status: "running", current_step_key: "draft" });
 	});
 
-	it("fails the run when the approval is rejected", async () => {
+	it("ends the run as rejected, not failed, when the approval is rejected", async () => {
 		const runId = await newRun();
 		await engine.completeStep((await currentStep(db, runId)).id, { outcome: "done" }, worker);
 		await decideCurrent(engine, db, runId, "rejected");
-		expect(await runRow(db, runId)).toMatchObject({ status: "failed" });
+		expect(await runRow(db, runId)).toMatchObject({ status: "rejected" });
+		expect(await eventTypes(db, runId)).toContain("run.rejected");
 	});
 
 	it("refuses an outcome the step does not declare and changes nothing", async () => {

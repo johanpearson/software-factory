@@ -6,8 +6,11 @@ import { isStepVariable, placeholdersIn } from "./step-variables.ts";
 export const STEP_KEY_PATTERN = /^[a-z][a-z0-9_]*$/;
 export const StepKey = z.string().regex(STEP_KEY_PATTERN, "lower_snake_case step key");
 
-/** Targets that end the run instead of naming a step. */
-export const terminalTargets = ["$succeed", "$fail"] as const;
+/**
+ * Targets that end the run instead of naming a step. `$reject` is for a decision, such as an
+ * operator saying no; `$fail` is for something that went wrong.
+ */
+export const terminalTargets = ["$succeed", "$fail", "$reject"] as const;
 export const TransitionTarget = z.union([StepKey, z.enum(terminalTargets)]);
 
 export const Outcome = z.string().regex(STEP_KEY_PATTERN, "lower_snake_case outcome");
