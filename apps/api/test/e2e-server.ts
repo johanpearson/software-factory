@@ -1,12 +1,14 @@
 // Test-only API entry for the Playwright smoke test (apps/web/e2e). It boots a throwaway Postgres,
 // the real engine and the real operator login, then seeds one run waiting at an approval.
 // The credentials below are public fixtures that protect nothing: the database dies with the process.
+import { fileURLToPath } from "node:url";
 import { APP_ROLE, createDb, enableAppRoleLogin, runMigrations } from "@factory/db";
 import { WorkflowEngine } from "@factory/engine";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import { buildApp } from "../src/app.ts";
 import { createOperatorAuth, hashPassword } from "../src/auth/index.ts";
 import { contentHashOf } from "../src/github-artefacts.ts";
+import { loadWorkflowFiles } from "../src/workflow-files.ts";
 
 export const E2E_PASSWORD = "e2e fixture passphrase";
 // Also written in apps/web/e2e/login.ts, which must not import API internals.
@@ -46,6 +48,12 @@ await engine.start();
 const handle = createDb(appUrl.toString());
 
 const operator = { type: "operator", id: "operator" } as const;
+// The workflows the API ships, so "Start opportunity assessment" starts the real definition.
+for (const definition of loadWorkflowFiles(
+	fileURLToPath(new URL("../../../ai", import.meta.url)),
+)) {
+	await engine.registerDefinition(definition, operator);
+}
 await engine.registerDefinition(
 	{
 		key: "e2e.brief",
