@@ -83,6 +83,7 @@ import {
 	type RunStatus,
 	type StepStatus,
 } from "./reducer.ts";
+import { revisionRequestFor } from "./revision.ts";
 import { loadRunDetail, loadRuns } from "./runs.ts";
 import { loadOverview, loadUsageSummary } from "./usage.ts";
 import {
@@ -1128,13 +1129,15 @@ export class WorkflowEngine {
 				.select({ context: workflowRun.context })
 				.from(workflowRun)
 				.where(eq(workflowRun.id, runId));
+			const runContext = (run?.context ?? {}) as Record<string, unknown>;
+			const revision = await revisionRequestFor(tx.db, runId, stepRunId);
 			return {
 				stepRunId,
 				runId,
 				stepKey: current.stepKey,
 				attempt: current.attempt,
 				step: stepRow?.input,
-				runContext: (run?.context ?? {}) as Record<string, unknown>,
+				runContext: revision ? { revision, ...runContext } : runContext,
 				leaseExpiresAt: leaseExpiresAt.toISOString(),
 				leaseSeconds: this.#leaseSeconds,
 			};

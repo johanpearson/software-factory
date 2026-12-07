@@ -279,6 +279,91 @@ describe("an approval step with bind", () => {
 		expect(second.view.artefacts).toMatchObject([{ commitSha: sha("a") }]);
 	});
 
+	it("hands the operator's reason and the previous document to the next attempt (#109)", async () => {
+		const { runId, job } = await startRun("draft");
+		expect(job.runContext).not.toHaveProperty("revision");
+		await finish(job, [ref("ideas/rev/assessment.md", "a")]);
+		const first = await approvalOf(runId);
+		files.set("me/incubator:ideas/rev/assessment.md", {
+			commitSha: sha("a"),
+			contentHash: hash("a"),
+		});
+		await engine.decideApproval(
+			first.id,
+			{ decision: "changes_requested", reason: "x".repeat(5000) },
+			operator,
+		);
+
+		const again = await waitFor(async () => {
+			const leased = await engine.leaseJob(workerId);
+			return leased?.runId === runId ? leased : undefined;
+		});
+		const revision = again.runContext.revision as { reason: string; previousArtefacts: unknown[] };
+		expect(revision.previousArtefacts).toEqual([
+			{ type: "assessment", repo: "me/incubator", path: "ideas/rev/assessment.md" },
+		]);
+		// Bounded, and marked as cut so the agent knows it is not the whole reason.
+		expect(revision.reason.length).toBeLessThan(2100);
+		expect(revision.reason.endsWith("\u2026")).toBe(true);
+	});
+
+	it("does not carry the reason on to a step after the approval (#109)", async () => {
+		const key = uniqueKey("revnext");
+		const base = definition(key, "draft");
+		await engine.registerDefinition(
+			{
+				...base,
+				steps: {
+					...base.steps,
+					review: {
+						...base.steps.review,
+						next: [
+							{ when: { outcome: "approved" }, to: "publish" },
+							{ when: { outcome: "changes_requested" }, to: "draft" },
+							{ when: { outcome: "rejected" }, to: "$fail" },
+						],
+					},
+					publish: {
+						type: "agent_task",
+						role: "product_manager",
+						instructions: "Publish it.",
+						next: [{ to: "$succeed" }],
+					},
+				},
+			},
+			operator,
+		);
+		const { runId } = await engine.startRun({ definitionKey: key }, operator);
+		const lease = async () =>
+			waitFor(async () => {
+				const leased = await engine.leaseJob(workerId);
+				return leased?.runId === runId ? leased : undefined;
+			});
+		files.set("me/incubator:ideas/next/assessment.md", {
+			commitSha: sha("a"),
+			contentHash: hash("a"),
+		});
+
+		await finish(await lease(), [ref("ideas/next/assessment.md", "a")]);
+		await engine.decideApproval(
+			(await approvalOf(runId)).id,
+			{ decision: "changes_requested", reason: "tighten it" },
+			operator,
+		);
+		const again = await lease();
+		expect(again.runContext).toHaveProperty("revision");
+		await finish(again, [ref("ideas/next/assessment.md", "a")]);
+		await engine.decideApproval(
+			(await approvalOf(runId)).id,
+			{ decision: "approved", reason: "ok" },
+			operator,
+		);
+
+		const publish = await lease();
+		expect(publish.stepKey).toBe("publish");
+		expect(publish.runContext).not.toHaveProperty("revision");
+	});
+
 	it("leaves an approval without bind unbound, as before", async () => {
 		const { runId, job } = await startRun();
 		await finish(job, [ref("ideas/nb/assessment.md", "a")]);
