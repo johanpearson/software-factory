@@ -24,6 +24,14 @@ describe("buildPrompt", () => {
 		expect(prompt).toContain("done, blocked");
 	});
 
+	it("points the agent at the operator's feedback on a revision, and only then", () => {
+		const revision = { reason: "tighten it", previousArtefacts: [] };
+		const prompt = buildPrompt(step(), { revision, idea: "x" });
+		expect(prompt).toContain("asked for changes to your previous attempt");
+		expect(prompt).toContain("tighten it");
+		expect(buildPrompt(step(), { idea: "x" })).not.toContain("previous attempt");
+	});
+
 	it("clips a large context", () => {
 		expect(buildPrompt(step(), { big: "x".repeat(50_000) }).length).toBeLessThan(9000);
 	});
