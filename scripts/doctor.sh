@@ -23,7 +23,14 @@ fi
 overrides="$(env | cut -d= -f1 | grep -E '^(ANTHROPIC_|CLAUDE_CODE_USE_)' | paste -sd, - || true)"
 [ -z "$overrides" ] && ok "no billing-override variables" || bad "set in this shell: $overrides"
 
-[ -f "$HOME/.factory/worker.env" ] && ok "worker is enrolled" \
+# The worker runs in WSL, so its enrolment file is in the WSL home, not this one.
+enrolled=0
+[ -f "$HOME/.factory/worker.env" ] && enrolled=1
+if [ "$enrolled" = 0 ] && command -v wsl.exe >/dev/null; then
+  MSYS_NO_PATHCONV=1 wsl.exe -d "${FACTORY_WSL_DISTRO:-Ubuntu-22.04}" -- sh -c 'test -f "$HOME/.factory/worker.env"' \
+    >/dev/null 2>&1 && enrolled=1
+fi
+[ "$enrolled" = 1 ] && ok "worker is enrolled" \
   || warn "worker not enrolled (pnpm --filter @factory/api worker:code, then enrol in WSL)"
 grep -qE "^GITHUB_TOKEN=.+" .env 2>/dev/null && ok "GITHUB_TOKEN set" || warn "GITHUB_TOKEN not set (needed from #47)"
 exit $fail
