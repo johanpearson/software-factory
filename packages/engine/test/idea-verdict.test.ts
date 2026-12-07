@@ -15,6 +15,8 @@ const doc = (front: string) => `---\n${front}\n---\n\n# Assessment\n`;
 const files = new Map<string, string>();
 // What the reader serves instead of the file, to play a source that disagrees with the record.
 const served = new Map<string, string>();
+// Paths whose read fails, as when the commit is no longer reachable.
+const unreadable = new Set<string>();
 const reads: string[] = [];
 const resolver = {
 	// Unchanged since the request, whatever the file says.
@@ -26,6 +28,7 @@ const resolver = {
 const reader = {
 	read: async ({ path, commitSha }: { repo: string; path: string; commitSha: string }) => {
 		reads.push(`${path}@${commitSha}`);
+		if (unreadable.has(path)) throw new Error("GitHub answered 404");
 		const text = served.get(path) ?? files.get(path);
 		return text === undefined ? null : Buffer.from(text);
 	},
@@ -188,6 +191,21 @@ describe("deciding the opportunity acceptance gate", () => {
 
 		it("still lets the operator reject it, without numbers", async () => {
 			const g = await atGate("# No front matter\n");
+			await decide(g.approvalId, "rejected");
+			expect(await ideaRow(g.ideaId)).toEqual({ status: "rejected", verdict: null, score: null });
+		});
+
+		// Saying no must not depend on being able to read the document (#107).
+		it("still lets the operator reject when the document cannot be read, without numbers", async () => {
+			const g = await atGate(doc("verdict: drop\nscore: 9"));
+			unreadable.add([...files.keys()].at(-1) as string);
+			await decide(g.approvalId, "rejected");
+			expect(await ideaRow(g.ideaId)).toEqual({ status: "rejected", verdict: null, score: null });
+		});
+
+		it("still lets the operator reject when the bytes do not match the record, without numbers", async () => {
+			const g = await atGate(doc("verdict: drop\nscore: 9"));
+			served.set([...files.keys()].at(-1) as string, doc("verdict: pursue\nscore: 99"));
 			await decide(g.approvalId, "rejected");
 			expect(await ideaRow(g.ideaId)).toEqual({ status: "rejected", verdict: null, score: null });
 		});

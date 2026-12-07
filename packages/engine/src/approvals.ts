@@ -16,6 +16,8 @@ export interface ArtefactResolver {
 	current(ref: {
 		repo: string;
 		path: string;
+		/** The branch the document was pushed to; absent means the default branch. */
+		ref?: string;
 	}): Promise<{ commitSha: string; contentHash: string } | null>;
 }
 
@@ -53,6 +55,7 @@ export async function bindArtefacts(db: Db, approvalId: string, refs: ArtefactRe
 				path: ref.path,
 				commitSha: ref.commitSha,
 				contentHash: ref.contentHash,
+				ref: ref.ref ?? null,
 			})
 			.onConflictDoNothing()
 			.returning({ id: artefact.id });
@@ -95,7 +98,7 @@ export async function recordArtefacts(
 	for (const ref of refs) {
 		const [row] = await db
 			.insert(artefact)
-			.values({ ...ref, runId, stepRunId })
+			.values({ ...ref, ref: ref.ref ?? null, runId, stepRunId })
 			.onConflictDoUpdate({
 				target: [artefact.repo, artefact.path, artefact.commitSha],
 				set: { runId, stepRunId },
@@ -110,22 +113,28 @@ export async function recordArtefacts(
 	}
 }
 
+// The column is null for the default branch; the contract leaves the field out instead.
+const withRef = <T extends { ref: string | null }>({ ref, ...rest }: T) =>
+	ref === null ? rest : { ...rest, ref };
+
 export async function artefactsOfStepRun(db: Db, stepRunId: string): Promise<ArtefactRef[]> {
-	return db
+	const rows = await db
 		.select({
 			type: artefact.type,
 			repo: artefact.repo,
 			path: artefact.path,
 			commitSha: artefact.commitSha,
 			contentHash: artefact.contentHash,
+			ref: artefact.ref,
 		})
 		.from(artefact)
 		.where(eq(artefact.stepRunId, stepRunId))
 		.orderBy(artefact.repo, artefact.path);
+	return rows.map(withRef);
 }
 
 export async function boundArtefacts(db: Db, approvalId: string): Promise<BoundArtefact[]> {
-	return db
+	const rows = await db
 		.select({
 			id: artefact.id,
 			type: artefact.type,
@@ -133,11 +142,13 @@ export async function boundArtefacts(db: Db, approvalId: string): Promise<BoundA
 			path: artefact.path,
 			commitSha: artefact.commitSha,
 			contentHash: artefact.contentHash,
+			ref: artefact.ref,
 		})
 		.from(approvalArtefact)
 		.innerJoin(artefact, eq(artefact.id, approvalArtefact.artefactId))
 		.where(eq(approvalArtefact.approvalId, approvalId))
 		.orderBy(artefact.repo, artefact.path);
+	return rows.map(withRef);
 }
 
 // Only a pull request on github.com may reach the card, which renders it as a link. The worker

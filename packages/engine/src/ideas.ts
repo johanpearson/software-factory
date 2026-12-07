@@ -59,8 +59,10 @@ export const ASSESSMENT_ARTEFACT_TYPE = "opportunity_assessment";
  * not about an assessment. Reads the document at the commit the approval is bound to and checks
  * it against the recorded hash, so the numbers are the ones in the text the operator was shown.
  *
- * Approving needs a valid document: accepting an idea on numbers nobody can read is worse than
- * refusing. Rejecting does not, because a defect in the file must not stop the operator saying no.
+ * Approving needs a valid, readable document: accepting an idea on numbers nobody can verify is
+ * worse than refusing. Rejecting does not. Saying no grants nothing, so a document that cannot be
+ * read, does not match its record or has bad front matter must not stop it; the idea is rejected
+ * without numbers.
  */
 export async function assessmentToApply(
 	reader: ArtefactReader | undefined,
@@ -70,6 +72,19 @@ export async function assessmentToApply(
 	if (decision === "changes_requested") return null;
 	const target = bound.find((b) => b.ref.type === ASSESSMENT_ARTEFACT_TYPE)?.ref;
 	if (!target) return null;
+	if (decision === "approved") return { front: await readFrontMatter(reader, target) };
+	try {
+		return { front: await readFrontMatter(reader, target) };
+	} catch {
+		return { front: null };
+	}
+}
+
+/** Throws `ArtefactVerificationError` unless the document is readable, intact and well formed. */
+async function readFrontMatter(
+	reader: ArtefactReader | undefined,
+	target: ArtefactRef,
+): Promise<OpportunityAssessmentFrontMatter> {
 	const name = `${target.repo}:${target.path}@${target.commitSha}`;
 	if (!reader) {
 		throw new ArtefactVerificationError(`cannot read ${name}: no artefact reader is configured`);
@@ -81,9 +96,8 @@ export async function assessmentToApply(
 		throw new ArtefactVerificationError(`${name} does not match its recorded hash`);
 	}
 	const parsed = parseAssessmentFrontMatter(new TextDecoder().decode(bytes));
-	if (parsed.ok) return { front: parsed.value };
-	if (decision === "approved") {
+	if (!parsed.ok) {
 		throw new ArtefactVerificationError(`${name} has no valid verdict and score: ${parsed.error}`);
 	}
-	return { front: null };
+	return parsed.value;
 }

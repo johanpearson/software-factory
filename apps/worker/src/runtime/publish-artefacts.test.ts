@@ -138,6 +138,8 @@ describe("createGitPublisher", { timeout: GIT_TEST_TIMEOUT }, () => {
 				path: "ideas/a/assessment.md",
 				commitSha: sha,
 				contentHash: contentHashOf(Buffer.from("# Assessment\n")),
+				// Until the pull request is merged the document is only on this branch (#107).
+				ref: worktree.branch,
 			},
 		]);
 		expect(leftOut).toEqual([]);
