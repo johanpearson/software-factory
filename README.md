@@ -2,7 +2,7 @@
 
 A personal, supervised AI software factory: idea → production for multiple products, with human approval gates.
 
-**Status:** Phase 0 approved 2026-12-02 · Phase 1a (walking skeleton) closed 2026-12-03 · Phase 1b (Stage 1 workflow) next.
+**Status:** Phase 0 approved 2026-12-02 · Phase 1a (walking skeleton) closed 2026-12-03 · Phase 1b (Stage 1 workflow) closed 2026-12-07 · Phase 2 (product management MVP) next.
 
 - Architecture and plan: [docs/phase-0/README.md](docs/phase-0/README.md)
 - Decisions: [docs/decisions/](docs/decisions/README.md)
