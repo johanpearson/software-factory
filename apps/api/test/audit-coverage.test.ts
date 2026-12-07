@@ -201,6 +201,43 @@ const CASES: Record<string, (headers: Record<string, string>) => Promise<Call>> 
 		);
 		return { url: "/runs", payload: { definitionKey: key }, authenticated: true };
 	},
+	"POST /ideas": async () => ({
+		url: "/ideas",
+		payload: { title: "Audit me" },
+		authenticated: true,
+	}),
+	"POST /ideas/:id/assessment": async (headers) => {
+		// Same content wherever it is registered, so registering twice is a no-op.
+		await engine.registerDefinition(
+			{
+				key: "opportunity.assess",
+				version: 1,
+				start: "gate",
+				steps: {
+					gate: {
+						type: "approval",
+						kind: "stage_gate",
+						risk: "low",
+						requestedAction: "Approve",
+						reason: "Test",
+						next: [{ to: "$succeed" }],
+					},
+				},
+			},
+			{ type: "operator", id: "operator" },
+		);
+		const created = await h.app.inject({
+			method: "POST",
+			url: "/ideas",
+			headers,
+			payload: { title: "Assess me" },
+		});
+		return {
+			url: `/ideas/${created.json().id}/assessment`,
+			payload: undefined,
+			authenticated: true,
+		};
+	},
 	"POST /approvals/:id/decision": async (headers) => {
 		const created = await h.app.inject({
 			method: "POST",

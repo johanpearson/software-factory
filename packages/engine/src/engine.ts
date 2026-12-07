@@ -7,10 +7,12 @@
 import type {
 	ApprovalView,
 	CreateApprovalRequest,
+	CreateIdeaRequest,
 	DecideApprovalRequest,
 	EnrolWorkerRequest,
 	EnrolWorkerResponse,
 	HeartbeatResponse,
+	IdeaView,
 	JobLease,
 	JobResult,
 	Overview,
@@ -30,6 +32,7 @@ import {
 	type actorTypes,
 	approval,
 	auditEvent,
+	idea,
 	jobLease,
 	type leaseEndReasons,
 	QUEUE_SCHEMA,
@@ -54,6 +57,7 @@ import {
 	loadApprovals,
 } from "./approvals.ts";
 import { hashDefinition, parseDefinition } from "./definition.ts";
+import { loadIdea, loadIdeas, OPPORTUNITY_ASSESS_KEY, toIdeaView } from "./ideas.ts";
 import {
 	type CurrentStep,
 	type Decision,
@@ -116,6 +120,11 @@ export class DefinitionConflictError extends Error {
 
 export class NotFoundError extends Error {
 	override name = "NotFoundError";
+}
+
+/** The idea is not in a state that allows the action. */
+export class IdeaStateError extends Error {
+	override name = "IdeaStateError";
 }
 
 /** The caller no longer holds the lease: it expired, ended, or belongs to another worker. */
@@ -254,41 +263,46 @@ export class WorkflowEngine {
 		params: { definitionKey: string; version?: number; context?: Record<string, unknown> },
 		actor: Actor,
 	): Promise<{ runId: string }> {
-		return this.#transaction(async (tx) => {
-			const [row] = await tx.db
-				.select({ id: workflowDefinition.id })
-				.from(workflowDefinition)
-				.where(
-					and(
-						eq(workflowDefinition.key, params.definitionKey),
-						params.version === undefined
-							? undefined
-							: eq(workflowDefinition.version, params.version),
-					),
-				)
-				.orderBy(desc(workflowDefinition.version))
-				.limit(1);
-			if (!row) {
-				throw new NotFoundError(
-					`no definition ${params.definitionKey}@${params.version ?? "latest"}`,
-				);
-			}
-			const def = await this.#definition(tx.db, row.id);
-			const [run] = await tx.db
-				.insert(workflowRun)
-				.values({ definitionId: row.id, context: params.context ?? {} })
-				.returning({ id: workflowRun.id });
-			if (!run) throw new Error("run insert returned nothing");
-			await event(tx.db, run.id, null, "run.created", { key: def.key, version: def.version });
-			const decision = decide(def, { status: "pending", current: null }, { type: "start" });
-			if (decision.kind === "ignore") throw new Error(`new run not started: ${decision.reason}`);
-			await this.#apply(tx, def, run.id, null, decision, "start");
-			await audit(tx.db, actor, "workflow_run.started", "workflow_run", run.id, {
-				key: def.key,
-				version: def.version,
-			});
-			return { runId: run.id };
+		return this.#transaction((tx) => this.#startRunInTx(tx, params, actor));
+	}
+
+	/** The body of startRun, so a caller can start a run in the same transaction as its own change. */
+	async #startRunInTx(
+		tx: Tx,
+		params: { definitionKey: string; version?: number; context?: Record<string, unknown> },
+		actor: Actor,
+	): Promise<{ runId: string }> {
+		const [row] = await tx.db
+			.select({ id: workflowDefinition.id })
+			.from(workflowDefinition)
+			.where(
+				and(
+					eq(workflowDefinition.key, params.definitionKey),
+					params.version === undefined ? undefined : eq(workflowDefinition.version, params.version),
+				),
+			)
+			.orderBy(desc(workflowDefinition.version))
+			.limit(1);
+		if (!row) {
+			throw new NotFoundError(
+				`no definition ${params.definitionKey}@${params.version ?? "latest"}`,
+			);
+		}
+		const def = await this.#definition(tx.db, row.id);
+		const [run] = await tx.db
+			.insert(workflowRun)
+			.values({ definitionId: row.id, context: params.context ?? {} })
+			.returning({ id: workflowRun.id });
+		if (!run) throw new Error("run insert returned nothing");
+		await event(tx.db, run.id, null, "run.created", { key: def.key, version: def.version });
+		const decision = decide(def, { status: "pending", current: null }, { type: "start" });
+		if (decision.kind === "ignore") throw new Error(`new run not started: ${decision.reason}`);
+		await this.#apply(tx, def, run.id, null, decision, "start");
+		await audit(tx.db, actor, "workflow_run.started", "workflow_run", run.id, {
+			key: def.key,
+			version: def.version,
 		});
+		return { runId: run.id };
 	}
 
 	/** A step finished with one of its outcomes: an agent's result or an approval decision. */
@@ -372,6 +386,63 @@ export class WorkflowEngine {
 			const [view] = await loadApprovals(db, eq(approval.id, created.id));
 			if (!view) throw new Error("created approval not found");
 			return view;
+		});
+	}
+
+	async createIdea(input: CreateIdeaRequest, actor: Actor): Promise<IdeaView> {
+		requireOperator(actor, "capture ideas");
+		return this.#transaction(async ({ db }) => {
+			const [row] = await db.insert(idea).values(input).returning();
+			if (!row) throw new Error("idea insert returned nothing");
+			await audit(db, actor, "idea.created", "idea", row.id, { title: row.title });
+			return toIdeaView(row);
+		});
+	}
+
+	async listIdeas(filter: { status?: string; limit?: number } = {}): Promise<IdeaView[]> {
+		return this.#read((db) =>
+			loadIdeas(db, {
+				where: filter.status ? eq(idea.status, filter.status) : undefined,
+				limit: filter.limit ?? 50,
+			}),
+		);
+	}
+
+	async getIdea(ideaId: string): Promise<IdeaView> {
+		const found = await this.#read((db) => loadIdea(db, ideaId));
+		if (!found) throw new NotFoundError(`no idea ${ideaId}`);
+		return found;
+	}
+
+	/**
+	 * Starts the opportunity.assess workflow for an idea. The status change, the run and both audit
+	 * events commit together, so a second call cannot start a second run.
+	 */
+	async startIdeaAssessment(ideaId: string, actor: Actor): Promise<{ runId: string }> {
+		requireOperator(actor, "start assessments");
+		return this.#transaction(async (tx) => {
+			// The status guard is in the UPDATE, so two concurrent calls cannot both pass it.
+			const claimed = await tx.db
+				.update(idea)
+				.set({ status: "assessing", updatedAt: this.#now() })
+				.where(and(eq(idea.id, ideaId), eq(idea.status, "captured")))
+				.returning({ id: idea.id });
+			if (claimed.length === 0) {
+				const [current] = await tx.db
+					.select({ status: idea.status })
+					.from(idea)
+					.where(eq(idea.id, ideaId));
+				if (!current) throw new NotFoundError(`no idea ${ideaId}`);
+				throw new IdeaStateError(`idea is ${current.status}; only a captured idea can be assessed`);
+			}
+			const { runId } = await this.#startRunInTx(
+				tx,
+				{ definitionKey: OPPORTUNITY_ASSESS_KEY, context: { ideaId } },
+				actor,
+			);
+			await tx.db.update(idea).set({ assessmentRunId: runId }).where(eq(idea.id, ideaId));
+			await audit(tx.db, actor, "idea.assessment_started", "idea", ideaId, { runId });
+			return { runId };
 		});
 	}
 

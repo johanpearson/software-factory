@@ -73,6 +73,7 @@ export const approvalStatuses = [
 	"cancelled",
 ] as const;
 
+export const ideaStatuses = ["captured", "assessing", "accepted", "rejected"] as const;
 export const riskLevels = ["low", "medium", "high"] as const;
 export const actorTypes = ["operator", "worker", "system"] as const;
 export const billingTypes = ["subscription", "metered"] as const;
@@ -87,6 +88,33 @@ export const leaseEndReasons = [
 
 // Workflow definitions are data (docs/spikes/2026-12-02-dbos-vs-own-engine.md). A row is
 // immutable once a run references it; a changed definition is a new version.
+// An idea before it is a product (domain model 05). Its documents live in git; this row holds
+// state and the headline numbers copied from the approved assessment, so the list needs no git read.
+export const idea = pgTable(
+	"idea",
+	{
+		id: uuid("id").primaryKey().defaultRandom(),
+		title: text("title").notNull(),
+		description: text("description").notNull().default(""),
+		status: text("status").notNull().default("captured"),
+		tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
+		// Where the idea came from, for example "manual".
+		source: text("source").notNull().default("manual"),
+		// Copied from the approved opportunity assessment; null until there is one.
+		verdict: text("verdict"),
+		score: integer("score"),
+		// The latest assessment run, so the UI can link to it.
+		assessmentRunId: uuid("assessment_run_id").references(() => workflowRun.id),
+		createdAt: createdAt(),
+		updatedAt: ts("updated_at").notNull().defaultNow(),
+	},
+	(t) => [
+		check("idea_status_ck", oneOf("status", ideaStatuses)),
+		check("idea_score_ck", sql`${t.score} is null or ${t.score} between 0 and 100`),
+		index("idea_status_idx").on(t.status),
+	],
+);
+
 export const workflowDefinition = pgTable(
 	"workflow_definition",
 	{
