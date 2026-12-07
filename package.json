@@ -21,7 +21,8 @@
 		"update-all": "node scripts/update.mjs",
 		"dev": "pnpm db:up && pnpm --parallel --filter @factory/api --filter @factory/web dev",
 		"worker": "powershell -NoProfile -File scripts/worker-wsl.ps1",
-		"e2e": "pnpm --filter @factory/web e2e"
+		"e2e": "pnpm --filter @factory/web e2e",
+		"workflows:lock": "pnpm --filter @factory/api workflows:lock"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.6.9",

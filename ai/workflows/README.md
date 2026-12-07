@@ -6,6 +6,23 @@ the `key`. A bad file stops the API at startup and names the file.
 A registered version never changes. To change a workflow, raise `version`; runs already started
 stay on the version they began with.
 
+## Version check
+
+`versions.json` maps each `key@version` to the hash of its definition, for every YAML file here
+and every `seed:demo` definition in `apps/api/src/demo-workflows.ts`. The hash is the engine's
+own `hashDefinition`, taken after defaults are applied, so a demo that inherits another demo's
+steps changes hash when those steps change.
+
+`pnpm test` fails when:
+
+- a listed `key@version` hashes differently. The message names the workflow: raise its
+  `version`.
+- a `key@version` has no entry. The message prints the line to add.
+
+After you add a workflow or raise a version, run `pnpm workflows:lock`. It adds missing entries
+and never rewrites one, so it cannot hide an edit to a version that already exists. Entries for
+old versions stay.
+
 ## Step variables
 
 An `agent_task` step may use `{ideaId}` in `instructions` and in `produces[].path`. The worker
