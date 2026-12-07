@@ -70,7 +70,10 @@ Every change goes on a branch and through a PR with auto-merge (`gh pr merge --a
 | `pnpm e2e` | Playwright smoke test of the dashboard (starts its own Postgres via Docker; first run: `pnpm --filter @factory/web exec playwright install chromium`; set `E2E_API_PORT` and `E2E_WEB_PORT` to run beside a dev stack) |
 | `pnpm format` | Apply Biome formatting and safe fixes (Markdown is excluded so ADRs aren't rewritten) |
 | `pnpm bootstrap` | First-time local setup: install, `.env`, Postgres, migrations, operator login. Safe to re-run |
-| `pnpm doctor` | Read-only check of Node, Docker, `.env`, billing overrides and worker enrolment |
+| `pnpm run doctor` | Read-only check of Node, Docker, `.env`, billing overrides and worker enrolment |
+| `pnpm update-all` | After changes land on main: pull, install and migrate in the Windows checkout, pull and install in the WSL checkout, run doctor, and say whether the worker needs a restart. `--only=windows` or `--only=wsl` limits it |
+| `pnpm dev` | Start Postgres, the API and the dashboard together (prefixed output, one Ctrl+C) |
+| `pnpm worker` | Start the worker in WSL2 from Windows (same as `scripts/worker-wsl.ps1`) |
 | `pnpm db:reset` | Wipe the local database and volume, then migrate (asks first; localhost only) |
 | `pnpm db:up` / `pnpm db:down` | Start / stop local Postgres (127.0.0.1:5442 by default; `POSTGRES_PORT` overrides) |
 | `pnpm db:migrate` | Apply migrations as the owner role and enable the `factory_app` login (reads `.env`) |
