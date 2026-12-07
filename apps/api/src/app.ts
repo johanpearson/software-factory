@@ -2,6 +2,7 @@ import type { HealthResponse } from "@factory/contracts";
 import {
 	ArtefactVerificationError,
 	ForbiddenError,
+	IdeaStateError,
 	InvalidEnrolmentError,
 	InvalidEventError,
 	LeaseLostError,
@@ -17,6 +18,7 @@ import {
 	installAuthGuard,
 	UnauthenticatedError,
 } from "./auth/index.ts";
+import { type IdeasDeps, registerIdeaRoutes } from "./ideas-routes.ts";
 import { type RunsDeps, registerRunRoutes } from "./runs-routes.ts";
 import { registerUsageRoutes, type UsageDeps } from "./usage-routes.ts";
 import { registerWorkerRoutes, type WorkerDeps } from "./worker-routes.ts";
@@ -33,7 +35,11 @@ declare module "fastify" {
 }
 
 export interface AppDeps extends Omit<ApprovalsDeps, "engine">, Omit<WorkerDeps, "engine"> {
-	engine: ApprovalsDeps["engine"] & WorkerDeps["engine"] & RunsDeps["engine"] & UsageDeps["engine"];
+	engine: ApprovalsDeps["engine"] &
+		WorkerDeps["engine"] &
+		RunsDeps["engine"] &
+		UsageDeps["engine"] &
+		IdeasDeps["engine"];
 	auth: AuthModule;
 }
 
@@ -69,7 +75,11 @@ export function buildApp(
 		if (error instanceof NotFoundError) {
 			return reply.code(404).send({ error: "not_found", message: error.message });
 		}
-		if (error instanceof ArtefactVerificationError || error instanceof InvalidEventError) {
+		if (
+			error instanceof ArtefactVerificationError ||
+			error instanceof InvalidEventError ||
+			error instanceof IdeaStateError
+		) {
 			return reply.code(409).send({ error: "conflict", message: error.message });
 		}
 		// Anything else is a bug; do not leak internals to the client.
@@ -97,6 +107,7 @@ export function buildApp(
 		deps.auth.registerRoutes(app);
 		registerApprovalRoutes(app, deps);
 		registerRunRoutes(app, deps);
+		registerIdeaRoutes(app, deps);
 		registerUsageRoutes(app, deps);
 		registerWorkerRoutes(app, deps);
 	}

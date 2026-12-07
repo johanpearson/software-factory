@@ -12,6 +12,7 @@ export {
 	DefinitionConflictError,
 	type EngineLogger,
 	type EngineOptions,
+	IdeaStateError,
 	LeaseLostError,
 	NotFoundError,
 	WorkflowEngine,
