@@ -2,6 +2,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Writable } from "node:stream";
+import { inspect } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
 	createLogger,
@@ -11,6 +12,7 @@ import {
 	MASK,
 	MissingSecretError,
 	Redactor,
+	reveal,
 } from "../src/index.ts";
 
 function collector() {
@@ -37,9 +39,11 @@ describe("a secret passed to a log call never appears in the output", () => {
 		const sink = collector();
 		const log = createLogger({ name: "test", redactor, destination: sink.stream });
 
-		log.info(`token is ${token}`);
-		log.info({ token, nested: { deep: [token] } }, "fields");
-		log.error({ err: new Error(`request failed with ${token}`) }, "boom");
+		// The value reaches the logger only if code unwraps it, which is the case the redactor covers.
+		const raw = reveal(token);
+		log.info(`token is ${raw}`);
+		log.info({ token: raw, nested: { deep: [raw] } }, "fields");
+		log.error({ err: new Error(`request failed with ${raw}`) }, "boom");
 
 		expect(sink.output()).not.toContain(TOKEN);
 		expect(sink.output()).toContain(MASK);
@@ -101,7 +105,7 @@ describe("resolver", () => {
 			sources: [envSource({}), envSource({ GITHUB_TOKEN: "from-second-source" })],
 			redactor: new Redactor(),
 		});
-		expect(await resolver.require("GITHUB_TOKEN")).toBe("from-second-source");
+		expect(reveal(await resolver.require("GITHUB_TOKEN"))).toBe("from-second-source");
 	});
 
 	it("treats an empty value as unset", async () => {
@@ -127,7 +131,46 @@ describe("resolver", () => {
 			sources: [fileSource(join(dir, "absent.env")), fileSource(path)],
 			redactor,
 		});
-		expect(await resolver.require("GITHUB_TOKEN")).toBe("ghp_file_value_0123456789");
+		expect(reveal(await resolver.require("GITHUB_TOKEN"))).toBe("ghp_file_value_0123456789");
 		expect(redactor.redact("ghp_file_value_0123456789")).toBe(MASK);
+	});
+});
+
+describe("Secret", () => {
+	const make = async () =>
+		createSecretResolver({
+			sources: [envSource({ FACTORY_WORKER_TOKEN: TOKEN })],
+			redactor: new Redactor(),
+		}).require("FACTORY_WORKER_TOKEN");
+
+	it("never shows the value when logged, serialised or interpolated", async () => {
+		const secret = await make();
+		const sink = collector();
+		const log = createLogger({ name: "test", redactor: new Redactor(), destination: sink.stream });
+		log.info({ secret }, `interpolated ${secret}`);
+
+		const shown = [
+			String(secret),
+			`${secret}`,
+			JSON.stringify({ secret }),
+			inspect(secret, { showHidden: true, depth: 5 }),
+			inspect({ nested: [secret] }),
+			JSON.stringify({ ...secret }),
+			Object.keys(secret).join(),
+			sink.output(),
+		].join(" | ");
+		expect(shown).not.toContain(TOKEN);
+		expect(shown).toContain("[redacted]");
+	});
+
+	it("is read only through reveal", async () => {
+		expect(reveal(await make())).toBe(TOKEN);
+	});
+
+	it("is not assignable to string", async () => {
+		const secret = await make();
+		// @ts-expect-error a Secret must not flow where a string is expected
+		const asString: string = secret;
+		expect(typeof asString).toBe("object");
 	});
 });

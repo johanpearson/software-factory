@@ -5,6 +5,7 @@
 //   pnpm --filter @factory/api seed:demo agent    an agent writes and commits a file, then waits
 //                                                 at an approval (needs the worker, issue #14)
 import { WorkflowEngine } from "@factory/engine";
+import { reveal } from "@factory/secrets";
 import { bootstrap } from "./bootstrap.ts";
 
 const approvalOnly = {
@@ -82,7 +83,7 @@ const agentSlow = {
 	},
 } as const;
 
-const databaseUrl = await bootstrap(process.env).secrets.require("APP_DATABASE_URL");
+const databaseUrl = reveal(await bootstrap(process.env).secrets.require("APP_DATABASE_URL"));
 
 const definition =
 	process.argv[2] === "agent-slow"

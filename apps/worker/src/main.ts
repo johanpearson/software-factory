@@ -1,5 +1,5 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import { createLogger, createSecretResolver, envSource, Redactor } from "@factory/secrets";
+import { createLogger, createSecretResolver, envSource, Redactor, reveal } from "@factory/secrets";
 import { ApiError, createWorkerApi } from "./api-client.ts";
 import { Config } from "./config.ts";
 import { loadRoles } from "./runtime/role-files.ts";
@@ -22,7 +22,7 @@ async function main(): Promise<void> {
 	const api = createWorkerApi({
 		baseUrl: config.FACTORY_API_URL,
 		// Issued once by POST /worker/enrol (docs/operations/worker-protocol.md).
-		token: await secrets.require("FACTORY_WORKER_TOKEN"),
+		token: reveal(await secrets.require("FACTORY_WORKER_TOKEN")),
 	});
 
 	const stop = new AbortController();

@@ -1,7 +1,7 @@
 // `pnpm db:migrate`: applies migrations as the owner role, then enables the app role's login.
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { createSecretResolver, envSource, Redactor } from "@factory/secrets";
+import { createSecretResolver, envSource, Redactor, reveal } from "@factory/secrets";
 import { z } from "zod";
 import { enableAppRoleLogin, runMigrations } from "./migrate.ts";
 
@@ -12,12 +12,13 @@ const secrets = createSecretResolver({
 	sources: [envSource(process.env)],
 	redactor: new Redactor(),
 });
-const databaseUrl = z.url().parse(await secrets.require("DATABASE_URL"));
+const databaseUrl = z.url().parse(reveal(await secrets.require("DATABASE_URL")));
+const appPasswordSecret = await secrets.find("APP_DATABASE_PASSWORD");
 const appPassword = z
 	.string()
 	.min(12)
 	.optional()
-	.parse(await secrets.find("APP_DATABASE_PASSWORD"));
+	.parse(appPasswordSecret && reveal(appPasswordSecret));
 
 await runMigrations(databaseUrl);
 console.log("migrations applied");
