@@ -69,21 +69,21 @@ const agentThenApproval = {
 // Checks the worker's commit and push (#51). `product_manager` has no Bash, so the only way the
 // file reaches git is the worker committing it. Needs FACTORY_INCUBATOR_REPO and
 // FACTORY_WORKER_GITHUB_TOKEN in the worker's env file, and FACTORY_REPO_DIR set to a clone of
-// the incubator.
+// the incubator. It writes under docs/, the only place the author profile pre-approves.
 const artefactThenApproval = {
 	key: "demo.artefact",
-	version: 1,
+	version: 2,
 	start: "write",
 	steps: {
 		write: {
 			type: "agent_task",
 			role: "product_manager",
 			instructions: [
-				"Use the Write tool to create the file ideas/demo/brief.md in the current directory.",
+				"Use the Write tool to create the file docs/demo/brief.md in the current directory.",
 				"It is a short product brief for an imaginary tool that tells a solo developer which of their GitHub issues to do next: one title line, one paragraph, and three bullet points.",
 				"Do not run git. The worker commits the file for you. Finish by naming the file in one sentence.",
 			].join("\n"),
-			produces: [{ type: "demo_brief", path: "ideas/demo/brief.md" }],
+			produces: [{ type: "demo_brief", path: "docs/demo/brief.md" }],
 			next: [{ to: "review" }],
 		},
 		review: {
