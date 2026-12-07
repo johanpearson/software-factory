@@ -151,7 +151,12 @@ export async function loadOverview(db: Db, now: Date): Promise<Overview> {
 		runningSteps: running,
 		pendingApprovals: pending?.count ?? 0,
 		recentFailures: await loadRuns(db, {
-			where: and(eq(workflowRun.status, "failed"), gte(workflowRun.updatedAt, weekAgo)),
+			// Archiving a failed run is how the operator clears it from this list.
+			where: and(
+				eq(workflowRun.status, "failed"),
+				gte(workflowRun.updatedAt, weekAgo),
+				isNull(workflowRun.archivedAt),
+			),
 			limit: 5,
 		}),
 		usageLast7Days: await loadTotals(db, weekAgo, new Date(now.getTime() + 1000)),

@@ -16,6 +16,8 @@ export type RunStatus = z.infer<typeof RunStatus>;
 
 export const ListRunsQuery = z.strictObject({
 	status: RunStatus.optional(),
+	// Archived runs are tidied away, so they stay hidden unless asked for.
+	archived: z.enum(["hide", "show"]).default("hide"),
 	limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 export type ListRunsQuery = z.infer<typeof ListRunsQuery>;
@@ -29,8 +31,16 @@ export const RunSummary = z.object({
 	error: z.string().nullable(),
 	createdAt: z.iso.datetime(),
 	finishedAt: z.iso.datetime().nullable(),
+	archivedAt: z.iso.datetime().nullable(),
 });
 export type RunSummary = z.infer<typeof RunSummary>;
+
+/** `applied: false` means there was nothing to do, such as a run that is already archived. */
+export const ArchiveRunResponse = z.union([
+	z.object({ applied: z.literal(true) }),
+	z.object({ applied: z.literal(false), reason: z.string() }),
+]);
+export type ArchiveRunResponse = z.infer<typeof ArchiveRunResponse>;
 
 export const StepRunView = z.object({
 	id: z.uuid(),

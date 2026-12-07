@@ -202,6 +202,32 @@ const CASES: Record<string, (headers: Record<string, string>) => Promise<Call>> 
 		);
 		return { url: "/runs", payload: { definitionKey: key }, authenticated: true };
 	},
+	"POST /runs/:id/archive": async () => {
+		const key = `audit.${randomUUID().slice(0, 8)}`;
+		await engine.registerDefinition(
+			{
+				key,
+				version: 1,
+				start: "work",
+				steps: {
+					work: {
+						type: "agent_task",
+						role: "product_manager",
+						instructions: "Do it.",
+						next: [{ to: "$succeed" }],
+					},
+				},
+			},
+			{ type: "operator", id: "operator" },
+		);
+		const { runId } = await engine.startRun(
+			{ definitionKey: key },
+			{ type: "operator", id: "operator" },
+		);
+		// Only a finished run can be archived; no worker is running here, so finish it directly.
+		await owner.query("update workflow_run set status = 'succeeded' where id = $1", [runId]);
+		return { url: `/runs/${runId}/archive`, payload: undefined, authenticated: true };
+	},
 	"POST /ideas": async () => ({
 		url: "/ideas",
 		payload: { title: "Audit me" },

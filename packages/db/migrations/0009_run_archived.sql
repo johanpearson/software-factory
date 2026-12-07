@@ -1,0 +1,2 @@
+ALTER TABLE "workflow_run" ADD COLUMN "archived_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "workflow_run" ADD CONSTRAINT "workflow_run_archived_ck" CHECK ("workflow_run"."archived_at" is null or "workflow_run"."status" in ('succeeded', 'failed', 'rejected', 'cancelled'));

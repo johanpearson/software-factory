@@ -17,6 +17,7 @@ export {
 	IdeaStateError,
 	LeaseLostError,
 	NotFoundError,
+	RunStateError,
 	WorkflowEngine,
 } from "./engine.ts";
 export {
