@@ -30,7 +30,7 @@ Entities such as `Requirement`, `Feature`, `UserStory` and `ArchitectureDecision
 | Idea | ✅ table | Capture, status, tags, source |
 | OpportunityAssessment | ✅ artefact | Markdown artefact (type `opportunity-assessment`) linked to the Idea; the score/verdict is copied into the Idea row for listing |
 | Product | ✅ table | Name, stage, owner repo(s), status |
-| Project | ✅ table | A unit of work on a product (MVP build, v2, maintenance); 1 Product → n Projects |
+| Project | ⏸ Phase 5 | A unit of work on a product (MVP build, v2, maintenance); 1 Product → n Projects. Deferred: until Phase 5 a product has one implicit project |
 | Repository | ✅ table | GitHub repo reference, default branch, factory permissions |
 | Requirement / Feature / UserStory | ⏸ artefacts | Markdown in `docs/product/` with stable IDs in front-matter; promote to tables in Phase 5 if traceability queries need it |
 | Task | ⏸ GitHub Issues | Use GitHub Issues (and Projects) as the task tracker; the factory stores issue references |
@@ -47,7 +47,7 @@ Entities such as `Requirement`, `Feature`, `UserStory` and `ArchitectureDecision
 | CapabilityVersion / CapabilityInstallation | ⏸ Phase 4 | Version pin lives on Capability until multiple installs exist |
 | AIProvider / AIModel / ModelDeployment | ✅ file + table | `ai/models.yaml` synced; deployment mapping is a column set until Foundry is enabled |
 | UsageRecord | ✅ table | Every session/call, including subscription |
-| Budget | ✅ table | Scope (global / product / workflow / role / provider) + period + limit + alert thresholds |
+| Budget | ⏸ Phase 3 | Scope (global / product / workflow / role / provider) + period + limit + alert thresholds. Deferred: nothing is metered before Phase 3, and Phase 2 shows notional cost only |
 | AuditEvent | ✅ table | Append-only |
 | *New:* RuntimeProfile | ✅ file + table | See [03 §4](03-ai-provider-strategy.md#4-switching-between-local-and-cloud-execution) |
 | *New:* Worker | ✅ table | Registered workers, capabilities, last heartbeat, token hash |
