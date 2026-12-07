@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { parseEnv } from "node:util";
 import type { Redactor } from "./redactor.ts";
+import { Secret } from "./secret.ts";
 
 /**
  * Every secret the factory reads, by name. Adding one here is the review point for a new
@@ -57,10 +58,10 @@ export class MissingSecretError extends Error {
 }
 
 export interface SecretResolver {
-	/** The value, or undefined when no source has it. */
-	find(name: SecretName): Promise<string | undefined>;
-	/** The value, or MissingSecretError. */
-	require(name: SecretName): Promise<string>;
+	/** The secret, or undefined when no source has it. */
+	find(name: SecretName): Promise<Secret | undefined>;
+	/** The secret, or MissingSecretError. */
+	require(name: SecretName): Promise<Secret>;
 }
 
 /** Sources are tried in order; the first that has the name wins. */
@@ -74,7 +75,7 @@ export function createSecretResolver(options: {
 			if (value !== undefined) {
 				// Registered at read time, so no value can reach a logger unmasked.
 				options.redactor.add(value);
-				return value;
+				return new Secret(value);
 			}
 		}
 		return undefined;

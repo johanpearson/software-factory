@@ -10,3 +10,4 @@ export {
 	type SecretResolver,
 	type SecretSource,
 } from "./resolver.ts";
+export { reveal, type Secret } from "./secret.ts";
