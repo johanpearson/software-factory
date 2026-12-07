@@ -33,9 +33,13 @@ git commit -m "Add incubator layout"
 git push
 ```
 
-## 2. Protect the default branch (recommended)
+## 2. Protect the default branch (only on a paid plan)
 
-The worker opens pull requests; you merge them. Protection stops a leaked token from rewriting history.
+GitHub enforces rulesets on a private repository only under a paid plan (Team or higher). On a free account you can create the ruleset, but it shows "won't be enforced" and does nothing. Without enforcement, any token with write access can push straight to the default branch.
+
+So the protection here is a convention in code: the worker pushes to a branch and opens a pull request, never to the default branch (issue [#51](https://github.com/johanpearson/software-factory/issues/51)). The worker token is also limited to this one repository. History stays in git, so a bad push can be reverted.
+
+If you are on a paid plan, add the ruleset:
 
 1. Open the repository, then **Settings → Rules → Rulesets → New branch ruleset**.
 2. Name it `main-protection`. Set enforcement to **Active**. Target the **default branch**.
@@ -81,30 +85,46 @@ FACTORY_INCUBATOR_REPO=<owner>/<incubator>
 
 ## 5. Check the tokens
 
-Run these in PowerShell. The token stays in an environment variable for that window only.
+Run these in one PowerShell window. The token stays in an environment variable for that window only.
 
 ```powershell
-$env:GH_TOKEN = Read-Host "read token"   # paste the factory-incubator-read token
+# The text in quotes is only the prompt label. Do not put the token there.
+# Type or paste the factory-incubator-read token when "read token:" appears, then press Enter.
+$env:GH_TOKEN = Read-Host "read token"
+gh auth status
+```
+
+`gh auth status` must list `GH_TOKEN` as the active credential. If it shows only your keyring login, the variable is not set and the checks below prove nothing: they would run with your own full access.
+
+Read check:
+
+```powershell
 gh api repos/<owner>/<incubator>/contents/ideas --jq '.[].name'
 ```
 
 Expected: `.gitkeep`. A 404 means the token cannot see the repository: check **Repository access**. A 401 means the token is wrong or expired.
 
-Then confirm the read token cannot write. This must fail with 403 or 404:
+Write check. It must fail with 403 ("Resource not accessible by personal access token"):
 
 ```powershell
 gh api -X PUT repos/<owner>/<incubator>/contents/ideas/should-fail.md -f message=test -f content=dGVzdA==
 ```
 
-Repeat the first check with the worker token. The write check should now succeed in principle; do not run it, because it creates a commit. Clear the variable when you are done:
+If it succeeds, the token can write. Delete it in GitHub, create a new one with Contents set to **Read-only**, and repeat. A successful write also leaves `ideas/should-fail.md` in the repository; delete it with your normal login.
+
+Do not run the write check with the worker token, because it would create a commit.
+
+Clear the variable when you are done, so later `gh` commands use your own login again:
 
 ```powershell
 Remove-Item Env:GH_TOKEN
 ```
 
+If a token ever appears in a command line or on screen, it is in your PowerShell history. Regenerate it in GitHub and clear the history line.
+
 ## Done when
 
-- The repository is private and has a README and `ideas/`.
+- The repository is private and has a README and `ideas/`. (A ruleset needs a paid plan to take effect; see step 2.)
 - Both tokens exist, each limited to this one repository.
 - The read token works on `ideas/` and fails to write.
 - `GITHUB_TOKEN` and `FACTORY_INCUBATOR_REPO` are in `.env`; the worker token is in your password manager.
