@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { isPasswordHash, isTotpSecret } from "./auth/index.ts";
 
@@ -13,6 +14,11 @@ const Config = z.object({
 		.string()
 		.regex(/^[\w.-]+\/[\w.-]+$/, "expected owner/name")
 		.optional(),
+	// Roles, prompts and shipped workflow definitions. The default is this checkout's `ai/`.
+	FACTORY_AI_DIR: z
+		.string()
+		.min(1)
+		.default(() => fileURLToPath(new URL("../../../ai", import.meta.url))),
 	// A dotenv file outside the repo that holds secrets (06 §3). Optional: the environment also works.
 	FACTORY_SECRETS_FILE: z.string().min(1).optional(),
 });

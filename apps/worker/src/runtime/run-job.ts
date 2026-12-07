@@ -3,16 +3,19 @@ import { posix } from "node:path";
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
 	AgentTaskStep,
+	expandStep,
 	type JobLease,
 	type JobResult,
 	type ProducedArtefact,
+	StepVariableError,
 } from "@factory/contracts";
 import type { Logger } from "@factory/secrets";
 import { LeaseLostError, type WorkerApi } from "../api-client.ts";
 import { createApprovalGate } from "./approval-gate.ts";
+import { checkArtefacts } from "./artefact-checks.ts";
 import { EventSink } from "./event-sink.ts";
 import { ToolPolicyError } from "./init-tools.ts";
-import { missingArtefacts } from "./produces.ts";
+import { foundArtefacts, missingArtefacts } from "./produces.ts";
 import { buildPrompt, pickOutcome } from "./prompt.ts";
 import type { ArtefactPublisher } from "./publish-artefacts.ts";
 import type { RoleRegistry } from "./role-files.ts";
@@ -125,7 +128,16 @@ async function execute(
 ): Promise<JobResult> {
 	const parsed = AgentTaskStep.safeParse(lease.step);
 	if (!parsed.success) return failed("the leased step is not a valid agent_task", false);
-	const step = parsed.data;
+	// From here on only the expanded step is used, so the prompt, the file check, the commit and
+	// the pre-approved write rule all see the same paths.
+	let step: ReturnType<typeof AgentTaskStep.parse>;
+	try {
+		step = expandStep(parsed.data, lease.runContext);
+	} catch (err) {
+		// The context does not change on a retry.
+		if (err instanceof StepVariableError) return failed(err.message, false);
+		throw err;
+	}
 	const setup = deps.roles.setupFor(step.role);
 	if (!setup) return failed(`no tool profile is defined for role "${step.role}"`, false);
 	const profile = TOOL_PROFILES[setup.profile];
@@ -171,6 +183,9 @@ async function execute(
 		missingArtefacts(worktree.path, step.produces),
 	);
 	if (result.status !== "completed" || step.produces.length === 0) return result;
+
+	const defects = checkArtefacts(worktree.path, foundArtefacts(worktree.path, step.produces));
+	if (defects.length > 0) return failed(`an artefact is not valid: ${defects.join("; ")}`, true);
 
 	// The agent's claim passed the file check; now the worker commits the evidence.
 	if (!deps.publisher) {

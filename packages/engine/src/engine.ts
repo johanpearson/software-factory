@@ -435,8 +435,14 @@ export class WorkflowEngine {
 				.update(idea)
 				.set({ status: "assessing", updatedAt: this.#now() })
 				.where(and(eq(idea.id, ideaId), eq(idea.status, "captured")))
-				.returning({ id: idea.id });
-			if (claimed.length === 0) {
+				.returning({
+					id: idea.id,
+					title: idea.title,
+					description: idea.description,
+					tags: idea.tags,
+				});
+			const [claim] = claimed;
+			if (!claim) {
 				const [current] = await tx.db
 					.select({ status: idea.status })
 					.from(idea)
@@ -446,7 +452,14 @@ export class WorkflowEngine {
 			}
 			const { runId } = await this.#startRunInTx(
 				tx,
-				{ definitionKey: OPPORTUNITY_ASSESS_KEY, context: { ideaId } },
+				{
+					definitionKey: OPPORTUNITY_ASSESS_KEY,
+					// `ideaId` fills {ideaId} in the steps; `idea` is what the agent reads.
+					context: {
+						ideaId,
+						idea: { title: claim.title, description: claim.description, tags: claim.tags },
+					},
+				},
 				actor,
 			);
 			await tx.db.update(idea).set({ assessmentRunId: runId }).where(eq(idea.id, ideaId));

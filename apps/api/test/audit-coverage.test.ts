@@ -3,6 +3,7 @@ import { WorkflowEngine } from "@factory/engine";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { type Harness, PASSWORD, startHarness } from "./auth-harness.ts";
+import { registerShippedWorkflows } from "./shipped-workflows.ts";
 
 // CLAUDE.md: every mutating API call writes an audit_event in the same transaction.
 // A route that is not listed here fails the first test, so adding a mutating route forces
@@ -207,25 +208,7 @@ const CASES: Record<string, (headers: Record<string, string>) => Promise<Call>> 
 		authenticated: true,
 	}),
 	"POST /ideas/:id/assessment": async (headers) => {
-		// Same content wherever it is registered, so registering twice is a no-op.
-		await engine.registerDefinition(
-			{
-				key: "opportunity.assess",
-				version: 1,
-				start: "gate",
-				steps: {
-					gate: {
-						type: "approval",
-						kind: "stage_gate",
-						risk: "low",
-						requestedAction: "Approve",
-						reason: "Test",
-						next: [{ to: "$succeed" }],
-					},
-				},
-			},
-			{ type: "operator", id: "operator" },
-		);
+		await registerShippedWorkflows(engine, { type: "operator", id: "operator" });
 		const created = await h.app.inject({
 			method: "POST",
 			url: "/ideas",

@@ -73,14 +73,18 @@ describe("ideas", () => {
 });
 
 describe("start assessment", () => {
-	it("starts the run with the idea id in its context and audits both changes", async () => {
+	it("starts the run with the idea in its context and audits both changes", async () => {
 		const created = await engine.createIdea(newIdea, operator);
 		const { runId } = await engine.startIdeaAssessment(created.id, operator);
 
 		const after = await engine.getIdea(created.id);
 		expect(after).toMatchObject({ status: "assessing", assessmentRunId: runId });
 		const run = await owner.query("select context from workflow_run where id = $1", [runId]);
-		expect(run.rows[0].context).toEqual({ ideaId: created.id });
+		// The agent has no database access, so what the idea is must travel in the context.
+		expect(run.rows[0].context).toEqual({
+			ideaId: created.id,
+			idea: { title: "Tidy inbox", description: "", tags: ["ops"] },
+		});
 		expect(await auditFor("idea.assessment_started", created.id)).toEqual([{ data: { runId } }]);
 		expect(await auditFor("workflow_run.started", runId)).toHaveLength(1);
 	});

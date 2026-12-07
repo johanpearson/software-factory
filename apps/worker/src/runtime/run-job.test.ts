@@ -123,8 +123,70 @@ describe("runJob", () => {
 		expect(h.completed[0]).toMatchObject({ status: "failed", retryable: false });
 	});
 
-	describe("produces", () => {
+	describe("step variables (#17)", () => {
+		const IDEA = "0b9a3c1e-6f0e-4c53-9a43-5b0c2d6a1f11";
+		const templated = {
+			instructions: "Write ideas/{ideaId}/assessment.md",
+			produces: [{ type: "opportunity_assessment", path: "ideas/{ideaId}/assessment.md" }],
+		};
+
+		it("gives the session the expanded instructions", async () => {
+			const h = harness([init(authorTools), result()]);
+			h.deps.publisher = { publish: async () => ({ artefacts: [], leftOut: [] }) };
+			const dir = mkdtempSync(join(tmpdir(), "job-"));
+			h.deps.prepareWorktree = async () => ({ path: dir, branch: "b" });
+			mkdirSync(join(dir, "ideas", IDEA), { recursive: true });
+			writeFileSync(
+				join(dir, "ideas", IDEA, "assessment.md"),
+				"---\nverdict: pursue\nscore: 70\n---\n# A\n",
+			);
+			await runJob(lease(templated, { runContext: { ideaId: IDEA } }), h.deps);
+			expect(h.sessions[0]?.prompt).toContain(`Write ideas/${IDEA}/assessment.md`);
+			expect(h.completed[0]).toMatchObject({ status: "completed" });
+		});
+
+		it("fails without a retry, and without a session, when the context has no idea id", async () => {
+			const h = harness([init(authorTools), result()]);
+			await runJob(lease(templated), h.deps);
+			expect(h.completed[0]).toMatchObject({ status: "failed", retryable: false });
+			expect(h.sessions).toEqual([]);
+		});
+	});
+
+	describe("artefact content checks (#17)", () => {
 		const produces = [{ type: "opportunity_assessment", path: "assessment.md" }];
+		const run = async (content: string) => {
+			const dir = mkdtempSync(join(tmpdir(), "job-"));
+			writeFileSync(join(dir, "assessment.md"), content);
+			const h = harness([init(authorTools), result()]);
+			h.deps.prepareWorktree = async () => ({ path: dir, branch: "b" });
+			let published = false;
+			h.deps.publisher = {
+				publish: async () => {
+					published = true;
+					return { artefacts: [], leftOut: [] };
+				},
+			};
+			await runJob(lease({ produces }), h.deps);
+			return { done: h.completed[0], published };
+		};
+
+		it("commits an assessment whose front matter is valid", async () => {
+			const { done, published } = await run("---\nverdict: park\nscore: 40\n---\n# A\n");
+			expect(done).toMatchObject({ status: "completed" });
+			expect(published).toBe(true);
+		});
+
+		it("fails with a retry, and commits nothing, when the verdict is not one of the three", async () => {
+			const { done, published } = await run("---\nverdict: maybe\nscore: 40\n---\n# A\n");
+			expect(done).toMatchObject({ status: "failed", retryable: true });
+			expect(JSON.stringify(done)).toMatch(/assessment\.md: front matter: verdict/);
+			expect(published).toBe(false);
+		});
+	});
+
+	describe("produces", () => {
+		const produces = [{ type: "demo_brief", path: "assessment.md" }];
 		const inDir = (h: ReturnType<typeof harness>, path: string) => {
 			h.deps.prepareWorktree = async () => ({ path, branch: "b" });
 		};
@@ -137,7 +199,7 @@ describe("runJob", () => {
 			expect(h.completed).toEqual([
 				{
 					status: "failed",
-					error: "the step ended without producing: opportunity_assessment at assessment.md",
+					error: "the step ended without producing: demo_brief at assessment.md",
 					retryable: true,
 				},
 			]);
@@ -145,7 +207,7 @@ describe("runJob", () => {
 		});
 
 		const ref = {
-			type: "opportunity_assessment",
+			type: "demo_brief",
 			repo: "me/incubator",
 			path: "assessment.md",
 			commitSha: "a".repeat(40),
