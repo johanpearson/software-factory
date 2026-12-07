@@ -1,6 +1,6 @@
 # CLAUDE.md — software-factory
 
-A personal, supervised AI software factory. One operator; agents do the work; humans approve milestones. Status: **Phase 1b (Stage 1 workflow)**; Phase 1a closed 2026-12-03, see [the demo record](docs/operations/phase-1a-demo.md).
+A personal, supervised AI software factory. One operator; agents do the work; humans approve milestones. Status: **Phase 2 (product management MVP)**; Phase 1a closed 2026-12-03 ([demo record](docs/operations/phase-1a-demo.md)), Phase 1b closed 2026-12-07 ([demo record](docs/operations/phase-1b-demo.md)).
 
 ## Read first
 
