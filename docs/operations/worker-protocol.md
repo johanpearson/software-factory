@@ -19,7 +19,7 @@ Send the token on every later call as `Authorization: Bearer <token>`.
 | `POST /worker/jobs/:stepRunId/events` | Appends up to 100 events to the run log. Event kinds are listed in `packages/contracts/src/worker.ts`. |
 | `POST /worker/jobs/:stepRunId/approvals` | Asks the operator to allow a tool the session's profile does not pre-approve. Returns `201` with `{ approvalId, status: "pending" }`. |
 | `GET /worker/jobs/:stepRunId/approvals/:approvalId` | Reads the answer: `pending`, `approved`, `rejected`, `expired` or `cancelled`. |
-| `POST /worker/jobs/:stepRunId/complete` | Ends the attempt: `completed` with an outcome, `failed` (retryable or not), `cancelled`, or `paused`. |
+| `POST /worker/jobs/:stepRunId/complete` | Ends the attempt: `completed` with an outcome and the artefacts it committed (repo, path, commit SHA, content hash), `failed` (retryable or not), `cancelled`, or `paused`. |
 
 A lease lasts 60 s from the last heartbeat. Heartbeat at least every 20 s.
 

@@ -30,7 +30,7 @@ while IFS= read -r line || [ -n "$line" ]; do
   line_no=$((line_no + 1))
   line="${line%$'\r'}"
   case "$line" in ''|'#'*) continue ;; esac
-  if [[ "$line" =~ ^(FACTORY_API_URL|FACTORY_WORKER_TOKEN|FACTORY_REPO_DIR|FACTORY_WORKSPACES_DIR)=(.+)$ ]]; then
+  if [[ "$line" =~ ^(FACTORY_API_URL|FACTORY_WORKER_TOKEN|FACTORY_REPO_DIR|FACTORY_WORKSPACES_DIR|FACTORY_INCUBATOR_REPO|FACTORY_WORKER_GITHUB_TOKEN)=(.+)$ ]]; then
     factory_env+=("${BASH_REMATCH[1]}=${BASH_REMATCH[2]}")
   else
     die "$ENV_FILE line $line_no is not an allowed KEY=value setting"
@@ -60,7 +60,7 @@ minimal_env=(
 
 if [ "${FACTORY_WORKER_DRY_RUN:-}" = "1" ]; then
   # For tests: show what would run, with the token hidden.
-  printf '%s\n' "${minimal_env[@]}" "${factory_env[@]}" | sed 's/^\(FACTORY_WORKER_TOKEN=\).*/\1<hidden>/'
+  printf '%s\n' "${minimal_env[@]}" "${factory_env[@]}" | sed -E 's/^(FACTORY_WORKER_TOKEN|FACTORY_WORKER_GITHUB_TOKEN)=.*/\1=<hidden>/'
   echo "cwd=$REPO_ROOT"
   exit 0
 fi

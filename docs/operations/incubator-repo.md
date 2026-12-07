@@ -81,7 +81,16 @@ Also record the repository for the API and worker. These are not secrets:
 FACTORY_INCUBATOR_REPO=<owner>/<incubator>
 ```
 
-**Worker token.** Keep it in your password manager for now. Issue [#51](https://github.com/johanpearson/software-factory/issues/51) adds the worker's push and will say where the worker reads this token. The worker launcher accepts only four named settings in `~/.factory/worker.env`, so do not add the token there yet.
+**Worker token.** Add two lines to `~/.factory/worker.env` in WSL (mode 600, see [worker setup](worker-setup-wsl2.md#8-enrol-the-worker-and-start-it)):
+
+```text
+FACTORY_INCUBATOR_REPO=<owner>/<incubator>
+FACTORY_WORKER_GITHUB_TOKEN=<the factory-incubator-worker token>
+```
+
+After an `agent_task` step finishes and its declared files exist, the worker commits those files as "Software Factory", pushes the run branch `factory/run-<run id>` and reports the commit SHA and content hash of each file. It refuses to push any other branch, so the default branch is never touched. It turns off git hooks for these commands. If either setting is missing, a step that declares artefacts fails with a message saying so. The token goes only to the `git push` child process; the agent session has ended by then and never sees it.
+
+Opening a pull request from the run branch is not automated yet; merging to the default branch is Phase 2.
 
 ## 5. Check the tokens
 

@@ -12,6 +12,12 @@ export const Config = z.object({
 	FACTORY_REPO_DIR: absolutePath,
 	FACTORY_WORKSPACES_DIR: absolutePath.default(() => posix.join(homedir(), "factory/workspaces")),
 	// Roles and prompts are part of the worker's own checkout (`ai/`), not the product repo.
+	// "owner/name" of the incubator the worker pushes run branches to. The push token is a secret
+	// (FACTORY_WORKER_GITHUB_TOKEN). Both unset: steps that declare artefacts fail.
+	FACTORY_INCUBATOR_REPO: z
+		.string()
+		.regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/)
+		.optional(),
 	FACTORY_AI_DIR: absolutePath.default(() =>
 		fileURLToPath(new URL("../../../ai", import.meta.url)),
 	),

@@ -55,6 +55,19 @@ describe.skipIf(process.platform === "win32")("scripts/worker-wsl.sh", () => {
 		expect(out).toContain(`PATH=${dir}/bin:`);
 	});
 
+	it("passes the incubator settings and hides the push token", () => {
+		const { dir, envFile } = sandbox(
+			`${goodFile}FACTORY_INCUBATOR_REPO=me/incubator
+FACTORY_WORKER_GITHUB_TOKEN=ghp_push_secret
+`,
+		);
+		const { code, out } = run(envFile, dir);
+		expect(code).toBe(0);
+		expect(out).toContain("FACTORY_INCUBATOR_REPO=me/incubator");
+		expect(out).toContain("FACTORY_WORKER_GITHUB_TOKEN=<hidden>");
+		expect(out).not.toContain("ghp_push_secret");
+	});
+
 	it.each([
 		["ANTHROPIC_API_KEY", ""],
 		["CLAUDE_CODE_USE_BEDROCK", "1"],

@@ -192,6 +192,7 @@ describe("leasing", () => {
 		const result = await engine.finishJob(job.stepRunId, workerId, {
 			status: "completed",
 			outcome: "done",
+			artefacts: [],
 		});
 		expect(result).toEqual({ applied: true });
 		expect((await runRow(db, runId)).status).toBe("waiting_approval");
@@ -218,7 +219,11 @@ describe("missed heartbeats", () => {
 
 		// The old holder lost its lease; its late report must change nothing.
 		await expect(
-			engine.finishJob(first.stepRunId, workerId, { status: "completed", outcome: "done" }),
+			engine.finishJob(first.stepRunId, workerId, {
+				status: "completed",
+				outcome: "done",
+				artefacts: [],
+			}),
 		).rejects.toBeInstanceOf(LeaseLostError);
 
 		// The retry is leasable after its backoff (1 s, real time: pg-boss owns startAfter).
@@ -317,7 +322,11 @@ describe("concurrent lease paths", () => {
 			clockMs += LEASE_SECONDS * 1000 + 1;
 			const settled = await Promise.allSettled([
 				engine.expireLeases(),
-				engine.finishJob(job.stepRunId, workerId, { status: "completed", outcome: "done" }),
+				engine.finishJob(job.stepRunId, workerId, {
+					status: "completed",
+					outcome: "done",
+					artefacts: [],
+				}),
 				engine.cancelRun(runId, "race", operator),
 				engine.revokeWorker(workerId, operator),
 			]);
@@ -510,7 +519,11 @@ describe("tool approvals", () => {
 		const { runId } = await queuedRun();
 		const job = await leaseFor(workerId, runId);
 		const { approvalId } = await engine.requestToolApproval(job.stepRunId, workerId, request);
-		await engine.finishJob(job.stepRunId, workerId, { status: "completed", outcome: "done" });
+		await engine.finishJob(job.stepRunId, workerId, {
+			status: "completed",
+			outcome: "done",
+			artefacts: [],
+		});
 		const { rows } = await db.query("select status from approval where id = $1", [approvalId]);
 		expect(rows[0]).toMatchObject({ status: "cancelled" });
 	});

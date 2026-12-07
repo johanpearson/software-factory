@@ -14,6 +14,7 @@ import { EventSink } from "./event-sink.ts";
 import { ToolPolicyError } from "./init-tools.ts";
 import { missingArtefacts } from "./produces.ts";
 import { buildPrompt, pickOutcome } from "./prompt.ts";
+import type { ArtefactPublisher } from "./publish-artefacts.ts";
 import type { RoleRegistry } from "./role-files.ts";
 import { runSession, type SessionOutcome } from "./run-session.ts";
 import { buildSessionOptions } from "./session-options.ts";
@@ -33,6 +34,11 @@ export interface RunJobDeps {
 	/** Overridable for tests. */
 	prepareWorktree?: typeof ensureWorktree;
 	listWorkspaces?: (root: string) => string[];
+	/**
+	 * Commits and pushes the files a step declared. A step with `produces` and no publisher
+	 * fails, because an approval could not bind to anything.
+	 */
+	publisher?: ArtefactPublisher;
 	approvalPollMs?: number;
 	maxTurns?: number;
 }
@@ -160,7 +166,37 @@ async function execute(
 			if (missing.length > 0) log.warn({ missing }, "session lacks tools its profile grants");
 		},
 	});
-	return toResult(outcome, step.outcomes, () => missingArtefacts(worktree.path, step.produces));
+	const result = toResult(outcome, step.outcomes, () =>
+		missingArtefacts(worktree.path, step.produces),
+	);
+	if (result.status !== "completed" || step.produces.length === 0) return result;
+
+	// The agent's claim passed the file check; now the worker commits the evidence.
+	if (!deps.publisher) {
+		return failed("the step declares artefacts but this worker has no incubator configured", false);
+	}
+	try {
+		const published = await deps.publisher.publish({
+			worktree: worktree.path,
+			branch: worktree.branch,
+			runId: lease.runId,
+			stepKey: lease.stepKey,
+			produces: step.produces,
+		});
+		if (published.leftOut.length > 0) {
+			log.warn(
+				{ leftOut: published.leftOut },
+				"files outside the declared paths were not committed",
+			);
+		}
+		return { ...result, artefacts: published.artefacts };
+	} catch (err) {
+		// Usually the network or GitHub; the files are still in the worktree for the retry.
+		return failed(
+			`could not publish the artefacts: ${err instanceof Error ? err.message : String(err)}`,
+			true,
+		);
+	}
 }
 
 function toResult(
@@ -181,7 +217,12 @@ function toResult(
 				// A retry would hit the same ambiguity, so do not spend one.
 				return failed(`the agent did not end with an OUTCOME line (${outcomes.join(", ")})`, false);
 			}
-			return { status: "completed", outcome: picked, output: { result: outcome.result } };
+			return {
+				status: "completed",
+				outcome: picked,
+				output: { result: outcome.result },
+				artefacts: [],
+			};
 		}
 		case "usage_limit":
 			return {
