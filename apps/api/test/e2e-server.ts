@@ -78,6 +78,44 @@ await engine.registerDefinition(
 );
 await engine.startRun({ definitionKey: "e2e.brief" }, operator);
 
+// A run whose first attempt hit the usage limit, as a worker would report it (#50). The engine
+// requeues it, so the run page shows a paused attempt and a queued one.
+await engine.registerDefinition(
+	{
+		key: "e2e.paused",
+		version: 1,
+		start: "draft",
+		steps: {
+			draft: {
+				type: "agent_task",
+				role: "product_manager",
+				instructions: "Draft it.",
+				next: [{ to: "$succeed" }],
+			},
+		},
+	},
+	operator,
+);
+const { runId: pausedRunId } = await engine.startRun({ definitionKey: "e2e.paused" }, operator);
+const { code: enrolmentCode } = await engine.createEnrolmentCode(operator);
+const { workerId } = await engine.enrolWorker({
+	code: enrolmentCode,
+	name: "e2e-worker",
+	capabilities: { runtimeProfiles: [], tools: [] },
+});
+for (let leased = null; !leased; ) {
+	const job = await engine.leaseJob(workerId);
+	if (job?.runId === pausedRunId) leased = job;
+	else await new Promise((r) => setTimeout(r, 250));
+	if (leased) {
+		await engine.finishJob(leased.stepRunId, workerId, {
+			status: "paused",
+			reason: "Subscription usage limit reached",
+			resumeAt: new Date(Date.now() + 3600_000).toISOString(),
+		});
+	}
+}
+
 await engine.createApproval(
 	{
 		kind: "stage_gate",

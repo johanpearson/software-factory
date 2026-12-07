@@ -443,6 +443,56 @@ describe("paused jobs", () => {
 		expect((queued?.start_after.getTime() ?? 0) - Date.now()).toBeGreaterThan(30_000);
 	});
 
+	it("carries the run on after the pause: the second attempt succeeds and the run reaches its gate", async () => {
+		const { workerId } = await enrolWorker();
+		const { runId } = await queuedRun();
+		const first = await leaseFor(workerId, runId);
+		await engine.finishJob(first.stepRunId, workerId, {
+			status: "paused",
+			resumeAt: new Date(clockMs + 3600_000).toISOString(),
+			reason: "Subscription usage limit reached",
+		});
+		const [, queued] = await steps(db, runId);
+
+		// Time passes: the queue releases the job at its start time.
+		await db.query("update pgboss.job set start_after = now() where id = $1", [queued?.id]);
+		const second = await leaseFor(workerId, runId);
+		expect(second.attempt).toBe(2);
+		await engine.finishJob(second.stepRunId, workerId, {
+			status: "completed",
+			outcome: "done",
+			artefacts: [],
+		});
+
+		expect((await steps(db, runId)).map((s) => `${s.step_key}:${s.attempt}:${s.status}`)).toEqual([
+			"draft:1:paused",
+			"draft:2:succeeded",
+			"review:1:waiting_approval",
+		]);
+		expect((await runRow(db, runId)).status).toBe("waiting_approval");
+	});
+
+	// The wait is clamped whatever the worker sends: a missing or absurd reset time must neither
+	// park a step for good nor make it spin.
+	it.each([
+		["an unparseable reset time", "not a date", 30 * 60],
+		["a reset time in the year 9999", "9999-12-31T23:59:59.000Z", 7 * 24 * 3600],
+	])("waits a sane time for %s", async (_name, resumeAt, expectedSeconds) => {
+		const { workerId } = await enrolWorker();
+		const { runId } = await queuedRun();
+		const job = await leaseFor(workerId, runId);
+		await engine.finishJob(job.stepRunId, workerId, {
+			status: "paused",
+			resumeAt,
+			reason: "limit",
+		});
+		const [, next] = await steps(db, runId);
+		const queued = await agentJob(db, next?.id as string);
+		const waited = ((queued?.start_after.getTime() ?? 0) - Date.now()) / 1000;
+		expect(waited).toBeGreaterThan(expectedSeconds - 120);
+		expect(waited).toBeLessThan(expectedSeconds + 120);
+	});
+
 	it("ends a cancelling run instead of requeueing", async () => {
 		const { workerId } = await enrolWorker();
 		const { runId } = await queuedRun();
