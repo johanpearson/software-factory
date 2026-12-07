@@ -4,6 +4,7 @@ import {
 	parseAssessmentFrontMatter,
 } from "@factory/contracts";
 import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { apiGet } from "../api.ts";
 import { useResource } from "../resource.ts";
 import { Loadable } from "./parts.tsx";
@@ -57,14 +58,24 @@ export function ArtefactView({ artefact }: { artefact: BoundArtefact }) {
 								</p>
 							)}
 							<div className="markdown">
-								<Markdown skipHtml disallowedElements={["img"]}>
-									{body}
-								</Markdown>
+								<MarkdownBody text={body} />
 							</div>
 						</>
 					);
 				}}
 			</Loadable>
 		</section>
+	);
+}
+
+/**
+ * GitHub-flavoured markdown (tables, strikethrough, task lists), because the assessments use
+ * tables. The plugin adds syntax only; raw HTML is still dropped and images still not rendered.
+ */
+export function MarkdownBody({ text }: { text: string }) {
+	return (
+		<Markdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={["img"]}>
+			{text}
+		</Markdown>
 	);
 }
