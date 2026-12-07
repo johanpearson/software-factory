@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { JobLease, JobResult, WorkerEvent } from "@factory/contracts";
 import { createLogger, Redactor } from "@factory/secrets";
@@ -110,6 +113,38 @@ describe("runJob", () => {
 		const h = harness([init(authorTools), result()]);
 		await runJob(lease({ outcomes: ["done", "blocked"] }), h.deps);
 		expect(h.completed[0]).toMatchObject({ status: "failed", retryable: false });
+	});
+
+	describe("produces", () => {
+		const produces = [{ type: "opportunity_assessment", path: "assessment.md" }];
+		const inDir = (h: ReturnType<typeof harness>, path: string) => {
+			h.deps.prepareWorktree = async () => ({ path, branch: "b" });
+		};
+
+		it("fails with a retry when the session ends without writing the file", async () => {
+			const dir = mkdtempSync(join(tmpdir(), "job-"));
+			const h = harness([init(authorTools), result()]);
+			inDir(h, dir);
+			await runJob(lease({ produces }), h.deps);
+			expect(h.completed).toEqual([
+				{
+					status: "failed",
+					error: "the step ended without producing: opportunity_assessment at assessment.md",
+					retryable: true,
+				},
+			]);
+			rmSync(dir, { recursive: true, force: true });
+		});
+
+		it("completes when the file exists", async () => {
+			const dir = mkdtempSync(join(tmpdir(), "job-"));
+			writeFileSync(join(dir, "assessment.md"), "# Assessment");
+			const h = harness([init(authorTools), result()]);
+			inDir(h, dir);
+			await runJob(lease({ produces }), h.deps);
+			expect(h.completed[0]).toMatchObject({ status: "completed", outcome: "done" });
+			rmSync(dir, { recursive: true, force: true });
+		});
 	});
 
 	it("pauses instead of failing on a usage limit", async () => {

@@ -34,12 +34,34 @@ export type RetryPolicy = z.infer<typeof RetryPolicy>;
 export const DEFAULT_AGENT_TASK_RETRY: RetryPolicy = { max: 1, backoffSeconds: 60 };
 export const DEFAULT_AGENT_TASK_DEADLINE_SECONDS = 3600;
 
+/**
+ * A relative glob inside the run's worktree. The worker globs it on disk, so it must not be able
+ * to point outside: no absolute paths, no `..`, no Windows separators.
+ */
+export const ArtefactPathPattern = z
+	.string()
+	.min(1)
+	.refine(
+		(p) => !p.startsWith("/") && !p.includes("\\") && !p.split("/").includes(".."),
+		"a relative path inside the worktree, with no `..`",
+	);
+
+/** An artefact a step must leave in the worktree before it can report success. */
+export const ProducedArtefact = z.strictObject({
+	/** The artefact type, for example `opportunity_assessment`. Carried through for the engine. */
+	type: z.string().regex(STEP_KEY_PATTERN, "lower_snake_case artefact type"),
+	path: ArtefactPathPattern,
+});
+export type ProducedArtefact = z.infer<typeof ProducedArtefact>;
+
 export const AgentTaskStep = z.strictObject({
 	type: z.literal("agent_task"),
 	role: z.string().min(1),
 	instructions: z.string().min(1),
 	/** Outcomes the agent may report; transitions may only match these. */
 	outcomes: z.array(Outcome).min(1).default(["done"]),
+	/** Files the worker must find before it reports `completed`; a missing one fails the attempt. */
+	produces: z.array(ProducedArtefact).default([]),
 	retry: RetryPolicy.default(DEFAULT_AGENT_TASK_RETRY),
 	deadlineSeconds: z
 		.int()

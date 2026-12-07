@@ -1,12 +1,18 @@
 import { readdirSync } from "node:fs";
 import { posix } from "node:path";
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { AgentTaskStep, type JobLease, type JobResult } from "@factory/contracts";
+import {
+	AgentTaskStep,
+	type JobLease,
+	type JobResult,
+	type ProducedArtefact,
+} from "@factory/contracts";
 import type { Logger } from "@factory/secrets";
 import { LeaseLostError, type WorkerApi } from "../api-client.ts";
 import { createApprovalGate } from "./approval-gate.ts";
 import { EventSink } from "./event-sink.ts";
 import { ToolPolicyError } from "./init-tools.ts";
+import { missingArtefacts } from "./produces.ts";
 import { buildPrompt, pickOutcome } from "./prompt.ts";
 import { setupForRole } from "./roles.ts";
 import { runSession, type SessionOutcome } from "./run-session.ts";
@@ -151,12 +157,22 @@ async function execute(
 			if (missing.length > 0) log.warn({ missing }, "session lacks tools its profile grants");
 		},
 	});
-	return toResult(outcome, step.outcomes);
+	return toResult(outcome, step.outcomes, () => missingArtefacts(worktree.path, step.produces));
 }
 
-function toResult(outcome: SessionOutcome, outcomes: readonly string[]): JobResult {
+function toResult(
+	outcome: SessionOutcome,
+	outcomes: readonly string[],
+	findMissing: () => ProducedArtefact[],
+): JobResult {
 	switch (outcome.kind) {
 		case "completed": {
+			// The agent's final message is a claim; the files are the evidence (Phase 1a demo, #42).
+			const missing = findMissing();
+			if (missing.length > 0) {
+				const list = missing.map((m) => `${m.type} at ${m.path}`).join(", ");
+				return failed(`the step ended without producing: ${list}`, true);
+			}
 			const picked = pickOutcome(outcomes, outcome.result);
 			if (!picked) {
 				// A retry would hit the same ambiguity, so do not spend one.
