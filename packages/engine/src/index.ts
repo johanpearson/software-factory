@@ -1,6 +1,8 @@
 export {
+	type ArtefactReader,
 	type ArtefactResolver,
 	ArtefactVerificationError,
+	contentHashOf,
 	ForbiddenError,
 } from "./approvals.ts";
 export { hashDefinition, parseDefinition } from "./definition.ts";

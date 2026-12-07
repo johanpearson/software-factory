@@ -32,6 +32,7 @@ if (!githubArtefacts) {
 const engine = new WorkflowEngine({
 	connectionString: databaseUrl,
 	artefactResolver: githubArtefacts,
+	artefactReader: githubArtefacts,
 });
 await engine.start();
 // A bad file stops the API here, naming the file, instead of failing when someone starts a run.

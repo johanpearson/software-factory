@@ -21,9 +21,9 @@ appUrl.username = APP_ROLE;
 appUrl.password = "e2e-app-role-password";
 
 // An approval bound to a document, so the smoke test can check that the operator sees the text
-// before deciding (#53). The text includes raw HTML, which must not reach the page as markup.
+// before deciding (#53). Its type makes the engine read the front matter when it is decided (#81). The text includes raw HTML, which must not reach the page as markup.
 const ASSESSMENT = Buffer.from(
-	"# E2E assessment\n\nVerdict: pursue.\n\n<script>document.title = 'pwned'</script>\n",
+	"---\nverdict: pursue\nscore: 72\n---\n\n# E2E assessment\n\nThe case for it.\n\n<script>document.title = 'pwned'</script>\n",
 );
 const assessment = {
 	type: "opportunity_assessment",
@@ -37,6 +37,7 @@ const engine = new WorkflowEngine({
 	connectionString: appUrl.toString(),
 	pollingIntervalSeconds: 0.5,
 	// The seeded document never changes, so the resolver always reports the bound version.
+	artefactReader: { read: async () => ASSESSMENT },
 	artefactResolver: {
 		current: async () => ({ commitSha: "a".repeat(40), contentHash: contentHashOf(ASSESSMENT) }),
 	},

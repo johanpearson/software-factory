@@ -1,8 +1,15 @@
 // Idea queries for the API. Like runs.ts, these take an open `Db`.
-import type { IdeaStatus, IdeaView } from "@factory/contracts";
+import {
+	type ArtefactRef,
+	type IdeaStatus,
+	type IdeaView,
+	type OpportunityAssessmentFrontMatter,
+	parseAssessmentFrontMatter,
+} from "@factory/contracts";
 import { idea, type schema } from "@factory/db";
 import { desc, eq, type SQL } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import { type ArtefactReader, ArtefactVerificationError, contentHashOf } from "./approvals.ts";
 
 type Db = NodePgDatabase<typeof schema>;
 
@@ -42,4 +49,41 @@ export async function loadIdeas(
 export async function loadIdea(db: Db, ideaId: string): Promise<IdeaView | null> {
 	const [row] = await loadIdeas(db, { where: eq(idea.id, ideaId), limit: 1 });
 	return row ?? null;
+}
+
+/** The artefact type the Stage 1 workflow reports; its front matter feeds the idea. */
+export const ASSESSMENT_ARTEFACT_TYPE = "opportunity_assessment";
+
+/**
+ * What the operator's decision on an assessment copies to the idea, or null when the decision is
+ * not about an assessment. Reads the document at the commit the approval is bound to and checks
+ * it against the recorded hash, so the numbers are the ones in the text the operator was shown.
+ *
+ * Approving needs a valid document: accepting an idea on numbers nobody can read is worse than
+ * refusing. Rejecting does not, because a defect in the file must not stop the operator saying no.
+ */
+export async function assessmentToApply(
+	reader: ArtefactReader | undefined,
+	bound: readonly { ref: ArtefactRef }[],
+	decision: "approved" | "rejected" | "changes_requested",
+): Promise<{ front: OpportunityAssessmentFrontMatter | null } | null> {
+	if (decision === "changes_requested") return null;
+	const target = bound.find((b) => b.ref.type === ASSESSMENT_ARTEFACT_TYPE)?.ref;
+	if (!target) return null;
+	const name = `${target.repo}:${target.path}@${target.commitSha}`;
+	if (!reader) {
+		throw new ArtefactVerificationError(`cannot read ${name}: no artefact reader is configured`);
+	}
+	const bytes = await reader.read(target);
+	if (!bytes) throw new ArtefactVerificationError(`${name} cannot be read`);
+	// A commit cannot change, so a different hash means the record or the source is wrong.
+	if (contentHashOf(bytes) !== target.contentHash) {
+		throw new ArtefactVerificationError(`${name} does not match its recorded hash`);
+	}
+	const parsed = parseAssessmentFrontMatter(new TextDecoder().decode(bytes));
+	if (parsed.ok) return { front: parsed.value };
+	if (decision === "approved") {
+		throw new ArtefactVerificationError(`${name} has no valid verdict and score: ${parsed.error}`);
+	}
+	return { front: null };
 }

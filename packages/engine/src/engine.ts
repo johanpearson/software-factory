@@ -56,6 +56,7 @@ import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import { type ConnectionOptions, PgBoss } from "pg-boss";
 import {
+	type ArtefactReader,
 	type ArtefactResolver,
 	ArtefactVerificationError,
 	artefactsOfStepRun,
@@ -66,7 +67,13 @@ import {
 	recordArtefacts,
 } from "./approvals.ts";
 import { hashDefinition, parseDefinition } from "./definition.ts";
-import { loadIdea, loadIdeas, OPPORTUNITY_ASSESS_KEY, toIdeaView } from "./ideas.ts";
+import {
+	assessmentToApply,
+	loadIdea,
+	loadIdeas,
+	OPPORTUNITY_ASSESS_KEY,
+	toIdeaView,
+} from "./ideas.ts";
 import {
 	type CurrentStep,
 	type Decision,
@@ -108,6 +115,11 @@ export interface EngineOptions {
 	pollingIntervalSeconds?: number;
 	/** Needed to decide any approval that is bound to artefacts; without it those fail closed. */
 	artefactResolver?: ArtefactResolver;
+	/**
+	 * Needed to decide an opportunity acceptance gate: the verdict and score are read from the
+	 * approved document. Without it that decision fails closed.
+	 */
+	artefactReader?: ArtefactReader;
 	/** How long a lease lasts without a heartbeat. */
 	leaseSeconds?: number;
 	/** How often the engine looks for expired leases; 0 disables the timer (tests call it directly). */
@@ -156,6 +168,7 @@ export class WorkflowEngine {
 	readonly #logger: EngineLogger;
 	readonly #pollingIntervalSeconds: number;
 	readonly #artefactResolver: ArtefactResolver | undefined;
+	readonly #artefactReader: ArtefactReader | undefined;
 	readonly #leaseSeconds: number;
 	readonly #leaseSweepSeconds: number;
 	readonly #now: () => Date;
@@ -167,6 +180,7 @@ export class WorkflowEngine {
 		this.#logger = options.logger ?? silentLogger;
 		this.#pollingIntervalSeconds = options.pollingIntervalSeconds ?? 2;
 		this.#artefactResolver = options.artefactResolver;
+		this.#artefactReader = options.artefactReader;
 		this.#leaseSeconds = options.leaseSeconds ?? 60;
 		this.#leaseSweepSeconds = options.leaseSweepSeconds ?? 10;
 		this.#now = options.now ?? (() => new Date());
@@ -554,6 +568,11 @@ export class WorkflowEngine {
 			throw new ForbiddenError(`${actor.type} actors cannot decide approvals`);
 		}
 		const bound = await this.#currentArtefacts(approvalId);
+		// Before the transaction, like the resolver: it is a network call. Skipped when the content
+		// changed, because that decision is not made; the replacement is decided on its own.
+		const assessment = bound.some((b) => b.nowHash !== b.ref.contentHash)
+			? null
+			: await assessmentToApply(this.#artefactReader, bound, input.decision);
 
 		return this.#transaction(async (tx) => {
 			const { db } = tx;
@@ -648,6 +667,25 @@ export class WorkflowEngine {
 					approvalId,
 					decision: input.decision,
 				});
+			}
+			if (assessment && row.runId) {
+				// In the same transaction as the decision, so the idea and the approval cannot disagree.
+				const status = input.decision === "approved" ? "accepted" : "rejected";
+				const verdict = assessment.front?.verdict ?? null;
+				const score = assessment.front?.score ?? null;
+				const [changed] = await db
+					.update(idea)
+					.set({ status, verdict, score, updatedAt: now })
+					.where(and(eq(idea.assessmentRunId, row.runId), eq(idea.status, "assessing")))
+					.returning({ id: idea.id });
+				if (changed) {
+					await audit(db, actor, "idea.assessed", "idea", changed.id, {
+						approvalId,
+						status,
+						verdict,
+						score,
+					});
+				}
 			}
 			if (row.stepRunId) {
 				const stepRunId = row.stepRunId;
