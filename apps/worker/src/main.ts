@@ -2,6 +2,7 @@ import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createLogger, createSecretResolver, envSource, Redactor } from "@factory/secrets";
 import { ApiError, createWorkerApi } from "./api-client.ts";
 import { Config } from "./config.ts";
+import { loadRoles } from "./runtime/role-files.ts";
 import { runJob } from "./runtime/run-job.ts";
 import { assertSubscriptionEnvironment } from "./subscription-guard.ts";
 
@@ -16,6 +17,8 @@ const MAX_BACKOFF_MS = 30_000;
 async function main(): Promise<void> {
 	assertSubscriptionEnvironment(process.env);
 	const config = Config.parse(process.env);
+	// A bad role file stops the worker here, naming the file, not at the first job that needs it.
+	const roles = loadRoles(config.FACTORY_AI_DIR);
 	const api = createWorkerApi({
 		baseUrl: config.FACTORY_API_URL,
 		// Issued once by POST /worker/enrol (docs/operations/worker-protocol.md).
@@ -47,6 +50,7 @@ async function main(): Promise<void> {
 			);
 			await runJob(job, {
 				api,
+				roles,
 				startSession: ({ prompt, options }) => query({ prompt, options }),
 				workerEnv: process.env,
 				repoDir: config.FACTORY_REPO_DIR,

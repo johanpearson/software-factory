@@ -13,6 +13,8 @@ export interface SessionOptionsInput {
 	/** Paths outside the worktree that stay unreadable: sibling worktrees, worker state. */
 	otherPaths: readonly string[];
 	model: string;
+	/** The role's prompt, appended to Claude Code's own system prompt. */
+	rolePrompt: string;
 	maxTurns: number;
 	canUseTool: CanUseTool;
 	signal?: AbortSignal;
@@ -38,6 +40,7 @@ export function buildSessionOptions(input: SessionOptionsInput): Options {
 		cwd: input.cwd,
 		env,
 		model: input.model,
+		systemPrompt: { type: "preset", preset: "claude_code", append: input.rolePrompt },
 		maxTurns: input.maxTurns,
 		// Project and user settings must not widen what the factory granted.
 		settingSources: [],

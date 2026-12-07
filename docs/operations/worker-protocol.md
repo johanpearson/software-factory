@@ -39,7 +39,7 @@ When the Pro plan's limit stops a session, finish the job with `{ status: "pause
 
 `pnpm --filter @factory/worker start` leases one job at a time and runs it:
 
-1. Parse the leased step and look up the role's tool profile (`apps/worker/src/runtime/roles.ts`). An unknown role fails the job without a retry.
+1. Parse the leased step and look up the role's tool profile and prompt (`ai/roles/<role>.yaml`, loaded and validated at worker start). An unknown role fails the job without a retry.
 2. Create or reuse the run's git worktree on `factory/run-<runId>` under `FACTORY_WORKSPACES_DIR`.
 3. Start an Agent SDK session in it, with the profile's tools, the sandbox and the read-deny list.
 4. Heartbeat every third of the lease time, send events in batches, and ask the operator when the session wants a tool the profile does not pre-approve.
