@@ -1,0 +1,218 @@
+// When the operator decides the opportunity acceptance gate, the verdict and score in the approved
+// assessment are copied to the idea in the same transaction (issue #81).
+import { createHash } from "node:crypto";
+import type { ArtefactRef, JobLease } from "@factory/contracts";
+import type pg from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ArtefactVerificationError, WorkflowEngine } from "../src/index.ts";
+import { appRoleUrl, currentStep, operator, ownerClient, uniqueKey, waitFor } from "./helpers.ts";
+
+const sha = (c: string) => c.repeat(40);
+const hashOf = (text: string) => `sha256:${createHash("sha256").update(text).digest("hex")}`;
+const doc = (front: string) => `---\n${front}\n---\n\n# Assessment\n`;
+
+// The "git" the engine reads: tests decide what a commit contains.
+const files = new Map<string, string>();
+// What the reader serves instead of the file, to play a source that disagrees with the record.
+const served = new Map<string, string>();
+const reads: string[] = [];
+const resolver = {
+	// Unchanged since the request, whatever the file says.
+	current: async ({ path }: { repo: string; path: string }) => {
+		const text = files.get(path);
+		return text === undefined ? null : { commitSha: sha("a"), contentHash: hashOf(text) };
+	},
+};
+const reader = {
+	read: async ({ path, commitSha }: { repo: string; path: string; commitSha: string }) => {
+		reads.push(`${path}@${commitSha}`);
+		const text = served.get(path) ?? files.get(path);
+		return text === undefined ? null : Buffer.from(text);
+	},
+};
+
+let engine: WorkflowEngine;
+let bare: WorkflowEngine;
+let db: pg.Client;
+let workerId: string;
+let n = 0;
+
+beforeAll(async () => {
+	engine = new WorkflowEngine({
+		connectionString: appRoleUrl(),
+		pollingIntervalSeconds: 0.5,
+		artefactResolver: resolver,
+		artefactReader: reader,
+	});
+	await engine.start();
+	// Same resolver but no way to read content.
+	bare = new WorkflowEngine({
+		connectionString: appRoleUrl(),
+		pollingIntervalSeconds: 0.5,
+		artefactResolver: resolver,
+	});
+	await bare.start();
+	db = await ownerClient();
+	const { code } = await engine.createEnrolmentCode(operator);
+	workerId = (
+		await engine.enrolWorker({
+			code,
+			name: "verdict",
+			capabilities: { runtimeProfiles: [], tools: [] },
+		})
+	).workerId;
+});
+
+afterAll(async () => {
+	await engine?.stop();
+	await bare?.stop();
+	await db?.end();
+});
+
+const definition = (key: string, type: string) => ({
+	key,
+	version: 1,
+	start: "assess",
+	steps: {
+		assess: {
+			type: "agent_task",
+			role: "product_researcher",
+			instructions: "Assess.",
+			produces: [{ type, path: "ideas/*/opportunity-assessment.md" }],
+			retry: { max: 0, backoffSeconds: 1 },
+			next: [{ to: "acceptance" }],
+		},
+		acceptance: {
+			type: "approval",
+			kind: "stage_gate",
+			risk: "low",
+			requestedAction: "Accept or reject",
+			reason: "Gate",
+			bind: "assess",
+			next: [
+				{ when: { outcome: "approved" }, to: "$succeed" },
+				{ when: { outcome: "changes_requested" }, to: "assess" },
+				{ when: { outcome: "rejected" }, to: "$fail" },
+			],
+		},
+	},
+});
+
+/** An idea being assessed, with its run waiting at the gate on a document with this text. */
+async function atGate(text: string, type = "opportunity_assessment") {
+	const path = `ideas/i${n++}/opportunity-assessment.md`;
+	files.set(path, text);
+	const idea = await engine.createIdea(
+		{ title: "Idea", description: "", tags: [], source: "manual" },
+		operator,
+	);
+	const key = uniqueKey("verdict");
+	await engine.registerDefinition(definition(key, type), operator);
+	const { runId } = await engine.startRun(
+		{ definitionKey: key, context: { ideaId: idea.id } },
+		operator,
+	);
+	await db.query("update idea set status = 'assessing', assessment_run_id = $1 where id = $2", [
+		runId,
+		idea.id,
+	]);
+	const job = await waitFor(async () => {
+		const leased: JobLease | null = await engine.leaseJob(workerId);
+		return leased?.runId === runId ? leased : undefined;
+	});
+	const ref: ArtefactRef = {
+		type,
+		repo: "me/incubator",
+		path,
+		commitSha: sha("a"),
+		contentHash: hashOf(text),
+	};
+	await engine.finishJob(job.stepRunId, workerId, {
+		status: "completed",
+		outcome: "done",
+		artefacts: [ref],
+	});
+	const step = await currentStep(db, runId);
+	const { rows } = await db.query("select id from approval where step_run_id = $1", [step.id]);
+	return { ideaId: idea.id, runId, approvalId: rows[0].id as string };
+}
+
+const ideaRow = async (id: string) =>
+	(await db.query("select status, verdict, score from idea where id = $1", [id])).rows[0];
+const decide = (id: string, decision: "approved" | "rejected" | "changes_requested", e = engine) =>
+	e.decideApproval(id, { decision, reason: "because" }, operator);
+
+describe("deciding the opportunity acceptance gate", () => {
+	it("approving accepts the idea and copies verdict and score from the document", async () => {
+		const g = await atGate(doc("verdict: pursue\nscore: 72"));
+		await decide(g.approvalId, "approved");
+		expect(await ideaRow(g.ideaId)).toEqual({ status: "accepted", verdict: "pursue", score: 72 });
+		// Read at the commit the approval is bound to, not at the head.
+		expect(reads.at(-1)).toMatch(/opportunity-assessment\.md@a{40}$/);
+	});
+
+	it("rejecting rejects the idea and keeps the numbers the operator saw", async () => {
+		const g = await atGate(doc("verdict: drop\nscore: 12"));
+		await decide(g.approvalId, "rejected");
+		expect(await ideaRow(g.ideaId)).toEqual({ status: "rejected", verdict: "drop", score: 12 });
+	});
+
+	it("requesting changes leaves the idea assessing", async () => {
+		const g = await atGate(doc("verdict: park\nscore: 40"));
+		await decide(g.approvalId, "changes_requested");
+		expect(await ideaRow(g.ideaId)).toEqual({ status: "assessing", verdict: null, score: null });
+	});
+
+	it("audits the change with who decided and what was copied", async () => {
+		const g = await atGate(doc("verdict: pursue\nscore: 80"));
+		await decide(g.approvalId, "approved");
+		const { rows } = await db.query(
+			"select actor_id, data from audit_event where action = 'idea.assessed' and subject_id = $1",
+			[g.ideaId],
+		);
+		expect(rows).toEqual([
+			{
+				actor_id: "operator",
+				data: { approvalId: g.approvalId, status: "accepted", verdict: "pursue", score: 80 },
+			},
+		]);
+	});
+
+	describe("when the document cannot be trusted", () => {
+		it("refuses to approve a document without valid front matter, and decides nothing", async () => {
+			const g = await atGate(doc("verdict: maybe\nscore: 50"));
+			await expect(decide(g.approvalId, "approved")).rejects.toThrow(ArtefactVerificationError);
+			expect(await ideaRow(g.ideaId)).toMatchObject({ status: "assessing" });
+			expect((await engine.getApproval(g.approvalId)).status).toBe("pending");
+		});
+
+		it("still lets the operator reject it, without numbers", async () => {
+			const g = await atGate("# No front matter\n");
+			await decide(g.approvalId, "rejected");
+			expect(await ideaRow(g.ideaId)).toEqual({ status: "rejected", verdict: null, score: null });
+		});
+
+		it("refuses when the bytes at the commit are not the bytes that were bound", async () => {
+			const g = await atGate(doc("verdict: pursue\nscore: 60"));
+			// The resolver still says unchanged; only the bytes at the commit differ.
+			served.set([...files.keys()].at(-1) as string, doc("verdict: pursue\nscore: 99"));
+			await expect(decide(g.approvalId, "approved")).rejects.toThrow(/hash/);
+			expect(await ideaRow(g.ideaId)).toMatchObject({ status: "assessing", score: null });
+			expect((await engine.getApproval(g.approvalId)).status).toBe("pending");
+		});
+
+		it("fails closed when the engine has no way to read content", async () => {
+			const g = await atGate(doc("verdict: pursue\nscore: 60"));
+			await expect(decide(g.approvalId, "approved", bare)).rejects.toThrow(
+				ArtefactVerificationError,
+			);
+			expect((await engine.getApproval(g.approvalId)).status).toBe("pending");
+		});
+	});
+
+	it("leaves ideas alone for approvals of other kinds of artefact", async () => {
+		const g = await atGate("# A brief\n", "product_brief");
+		await decide(g.approvalId, "approved");
+		expect(await ideaRow(g.ideaId)).toMatchObject({ status: "assessing", verdict: null });
+	});
+});

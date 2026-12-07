@@ -1,13 +1,12 @@
-import { createHash } from "node:crypto";
-import { type ArtefactResolver, ArtefactVerificationError } from "@factory/engine";
+import { type ArtefactResolver, ArtefactVerificationError, contentHashOf } from "@factory/engine";
 
 const API_VERSION = "2022-11-28";
 const TIMEOUT_MS = 10_000;
 // Lifecycle documents are markdown. A larger file is a mistake or an attack on the approval view.
 export const MAX_ARTEFACT_BYTES = 1024 * 1024;
 
-export const contentHashOf = (bytes: Uint8Array): string =>
-	`sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+// One definition, in the engine, which also checks bytes against recorded hashes.
+export { contentHashOf };
 
 export interface ArtefactContentReader {
 	/** The file's bytes at exactly this commit, or null if the commit has no such file. */

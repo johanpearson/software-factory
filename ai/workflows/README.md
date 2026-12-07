@@ -28,3 +28,9 @@ score: 70          # whole number, 0 to 100
 
 The run context also carries the idea's `title`, `description` and `tags`. The prompt shows at
 most 8,000 characters of context, so a very long description is cut.
+
+When the operator decides the gate, the engine reads the document at the commit the approval is
+bound to, checks its hash, and copies `verdict` and `score` to the idea in the same transaction.
+Approve sets the idea to `accepted`, reject to `rejected`; asking for changes leaves it
+`assessing`. An assessment whose front matter does not parse cannot be approved, only rejected or
+sent back.

@@ -1,8 +1,28 @@
-import { ArtefactContent, type BoundArtefact } from "@factory/contracts";
+import {
+	ArtefactContent,
+	type BoundArtefact,
+	parseAssessmentFrontMatter,
+} from "@factory/contracts";
 import Markdown from "react-markdown";
 import { apiGet } from "../api.ts";
 import { useResource } from "../resource.ts";
 import { Loadable } from "./parts.tsx";
+
+const FRONT_MATTER = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/;
+
+/**
+ * An assessment's front matter is data for the engine, not prose: show its numbers on one line and
+ * the rest as markdown. A file whose front matter does not parse is shown whole, so the defect is
+ * visible to the operator instead of hidden.
+ */
+function splitAssessment(content: string): { summary: string | null; body: string } {
+	const parsed = parseAssessmentFrontMatter(content);
+	if (!parsed.ok) return { summary: null, body: content };
+	return {
+		summary: `Verdict: ${parsed.value.verdict} · Score: ${parsed.value.score}`,
+		body: content.replace(FRONT_MATTER, ""),
+	};
+}
 
 /**
  * One bound artefact, shown as the operator is about to approve it: the markdown at the approved
@@ -27,13 +47,23 @@ export function ArtefactView({ artefact }: { artefact: BoundArtefact }) {
 				</a>
 			</p>
 			<Loadable state={state}>
-				{({ content }) => (
-					<div className="markdown">
-						<Markdown skipHtml disallowedElements={["img"]}>
-							{content}
-						</Markdown>
-					</div>
-				)}
+				{({ content }) => {
+					const { summary, body } = splitAssessment(content);
+					return (
+						<>
+							{summary && (
+								<p>
+									<strong>{summary}</strong>
+								</p>
+							)}
+							<div className="markdown">
+								<Markdown skipHtml disallowedElements={["img"]}>
+									{body}
+								</Markdown>
+							</div>
+						</>
+					);
+				}}
 			</Loadable>
 		</section>
 	);

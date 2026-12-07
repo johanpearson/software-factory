@@ -21,7 +21,9 @@ test("operator signs in, finds the run, approves it with a reason", async ({ pag
 	// The operator reads the document on the card before deciding, and it is rendered, not run.
 	const assessmentCard = page.getByRole("article", { name: "Accept the e2e opportunity" });
 	await expect(assessmentCard.getByRole("heading", { name: "E2E assessment" })).toBeVisible();
-	await expect(assessmentCard).toContainText("Verdict: pursue.");
+	await expect(assessmentCard).toContainText("The case for it.");
+	// The front matter is shown as a line, not as markdown.
+	await expect(assessmentCard).toContainText("Verdict: pursue · Score: 72");
 	await expect(assessmentCard.getByRole("link", { name: /Commit aaaaaaaaaaaa/ })).toBeVisible();
 	await expect(page).toHaveTitle(/^(?!pwned)/);
 	await assessmentCard.getByLabel("Reason").fill("Reads well");

@@ -1,5 +1,6 @@
 // Approval persistence helpers. The engine owns the transactions (it must hold the run lock
 // while an approval decision resumes the run), so these take an open `Db` and never start one.
+import { createHash } from "node:crypto";
 import type { ApprovalView, ArtefactRef, BoundArtefact } from "@factory/contracts";
 import { approval, approvalArtefact, artefact, type schema, stepRun } from "@factory/db";
 import { and, desc, eq, type SQL } from "drizzle-orm";
@@ -17,6 +18,18 @@ export interface ArtefactResolver {
 		path: string;
 	}): Promise<{ commitSha: string; contentHash: string } | null>;
 }
+
+/**
+ * Reads a bound artefact's bytes at exactly its recorded commit. Like the resolver, the host
+ * supplies it, because content lives in git (ADR 0007).
+ */
+export interface ArtefactReader {
+	read(ref: { repo: string; path: string; commitSha: string }): Promise<Uint8Array | null>;
+}
+
+/** `sha256:` and the hex digest of the file's bytes: the form every artefact record uses. */
+export const contentHashOf = (bytes: Uint8Array): string =>
+	`sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 
 /** The actor may not perform this action, whatever the input. */
 export class ForbiddenError extends Error {
