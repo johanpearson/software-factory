@@ -142,6 +142,7 @@ async function execute(
 	const options = buildSessionOptions({
 		profile,
 		runId: lease.runId,
+		declaredPaths: step.produces.map((p) => p.path),
 		cwd: worktree.path,
 		workerEnv: deps.workerEnv,
 		otherPaths: others,

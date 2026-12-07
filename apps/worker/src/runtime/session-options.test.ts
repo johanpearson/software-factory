@@ -3,6 +3,7 @@ import { buildSessionOptions } from "./session-options.ts";
 import { TOOL_PROFILES, ToolProfileName } from "./tool-profiles.ts";
 
 const base = {
+	declaredPaths: [] as string[],
 	runId: "0b9a3c1e-6f0e-4c53-9a43-5b0c2d6a1f11",
 	cwd: "/home/op/factory/workspaces/run-1",
 	workerEnv: {
@@ -70,7 +71,11 @@ describe("buildSessionOptions", () => {
 
 	it("uses // for absolute paths in every pre-approved edit rule", () => {
 		for (const name of ToolProfileName.options) {
-			const rules = TOOL_PROFILES[name].allow({ cwd: base.cwd, runId: base.runId });
+			const rules = TOOL_PROFILES[name].allow({
+				cwd: base.cwd,
+				runId: base.runId,
+				declaredPaths: ["ideas/x/a.md"],
+			});
 			for (const rule of rules.filter((r) => r.startsWith("Edit("))) {
 				expect(rule).toMatch(/^Edit\(\/\/[^/]/);
 			}

@@ -7,6 +7,8 @@ import type { ToolProfile } from "./tool-profiles.ts";
 export interface SessionOptionsInput {
 	profile: ToolProfile;
 	runId: string;
+	/** The step's `produces` paths; see ProfileContext. */
+	declaredPaths: readonly string[];
 	/** The job's worktree. */
 	cwd: string;
 	workerEnv: NodeJS.ProcessEnv;
@@ -48,7 +50,11 @@ export function buildSessionOptions(input: SessionOptionsInput): Options {
 		// profile, so none may load (see `settings` below).
 		strictMcpConfig: true,
 		tools: [...input.profile.tools],
-		allowedTools: input.profile.allow({ cwd: input.cwd, runId: input.runId }),
+		allowedTools: input.profile.allow({
+			cwd: input.cwd,
+			runId: input.runId,
+			declaredPaths: input.declaredPaths,
+		}),
 		canUseTool: input.canUseTool,
 		abortController: abort,
 		sandbox: {
