@@ -3,6 +3,7 @@ import { type FormEvent, useState } from "react";
 import { z } from "zod";
 import { ApiError, apiGet, apiPost } from "../api.ts";
 import { useResource } from "../resource.ts";
+import { ArtefactView } from "./ArtefactView.tsx";
 import { ArtefactList, Loadable, Time } from "./parts.tsx";
 
 const ApprovalList = z.object({ approvals: z.array(ApprovalView) });
@@ -77,8 +78,18 @@ function ApprovalCard({ approval, onDecided }: { approval: ApprovalView; onDecid
 				</ul>
 			)}
 			{approval.diffSummary && <pre>{approval.diffSummary}</pre>}
+			{approval.agentMessage && (
+				<>
+					<h4>Agent's final message</h4>
+					<blockquote>{approval.agentMessage}</blockquote>
+				</>
+			)}
 			<h4>Artefacts</h4>
-			<ArtefactList artefacts={approval.artefacts} />
+			{approval.artefacts.length === 0 ? (
+				<ArtefactList artefacts={[]} />
+			) : (
+				approval.artefacts.map((a) => <ArtefactView key={a.id} artefact={a} />)
+			)}
 			<form onSubmit={(e: FormEvent) => e.preventDefault()}>
 				<label>
 					Reason

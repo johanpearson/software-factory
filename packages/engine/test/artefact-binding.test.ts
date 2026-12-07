@@ -291,3 +291,35 @@ describe("definitions", () => {
 		}
 	});
 });
+
+describe("what the approval view shows the operator (#53)", () => {
+	it("carries each bound artefact's id and the producing step's final message", async () => {
+		const { runId, job } = await startRun("draft");
+		await engine.finishJob(job.stepRunId, workerId, {
+			status: "completed",
+			outcome: "done",
+			output: { result: "Wrote the assessment." },
+			artefacts: [ref("ideas/e/assessment.md", "e")],
+		});
+		const { view } = await approvalOf(runId);
+		const { rows } = await db.query("select id from artefact where run_id = $1", [runId]);
+		expect(view.artefacts).toMatchObject([{ id: rows[0].id, path: "ideas/e/assessment.md" }]);
+		expect(view.agentMessage).toBe("Wrote the assessment.");
+	});
+
+	it("has no agent message when nothing is bound", async () => {
+		const created = await engine.createApproval(
+			{
+				kind: "stage_gate",
+				risk: "low",
+				requestedAction: "Plain approval",
+				reason: "No artefacts",
+				riskNotes: [],
+				artefacts: [],
+			},
+			operator,
+		);
+		expect(created.agentMessage).toBeNull();
+		expect(created.artefacts).toEqual([]);
+	});
+});
