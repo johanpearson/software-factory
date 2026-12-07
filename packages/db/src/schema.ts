@@ -206,6 +206,9 @@ export const artefact = pgTable(
 		path: text("path").notNull(),
 		commitSha: text("commit_sha").notNull(),
 		contentHash: text("content_hash").notNull(),
+		// The branch the worker pushed the commit to, so "has it changed since the request" watches
+		// the branch the document lives on. Null means the repository's default branch.
+		ref: text("ref"),
 		title: text("title"),
 		runId: uuid("run_id").references(() => workflowRun.id),
 		stepRunId: uuid("step_run_id").references(() => stepRun.id),
@@ -214,6 +217,8 @@ export const artefact = pgTable(
 	(t) => [
 		uniqueIndex("artefact_repo_path_commit_uq").on(t.repo, t.path, t.commitSha),
 		check("artefact_commit_sha_ck", sql`${t.commitSha} ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'`),
+		// The ref ends up in a URL query, so it is limited to what a branch name needs.
+		check("artefact_ref_ck", sql`${t.ref} is null or ${t.ref} ~ '^[A-Za-z0-9._/-]{1,250}$'`),
 	],
 );
 

@@ -567,7 +567,7 @@ export class WorkflowEngine {
 		if (actor.type !== "operator") {
 			throw new ForbiddenError(`${actor.type} actors cannot decide approvals`);
 		}
-		const bound = await this.#currentArtefacts(approvalId);
+		const bound = await this.#currentArtefacts(approvalId, input.decision);
 		// Before the transaction, like the resolver: it is a network call. Skipped when the content
 		// changed, because that decision is not made; the replacement is decided on its own.
 		const assessment = bound.some((b) => b.nowHash !== b.ref.contentHash)
@@ -706,8 +706,13 @@ export class WorkflowEngine {
 		});
 	}
 
-	/** Asks the resolver what each bound artefact is now. Fails closed when it cannot. */
-	async #currentArtefacts(approvalId: string) {
+	/**
+	 * What each bound artefact is now. Approving grants something, so for an approval this asks the
+	 * resolver and fails closed when it cannot. Any other decision grants nothing: it keeps what was
+	 * bound, so rejecting does not depend on GitHub, or on the document still being where the check
+	 * looks (#107).
+	 */
+	async #currentArtefacts(approvalId: string, decision: DecideApprovalRequest["decision"]) {
 		const client = await this.#pool.connect();
 		let refs: Awaited<ReturnType<typeof boundArtefacts>>;
 		try {
@@ -716,6 +721,9 @@ export class WorkflowEngine {
 			client.release();
 		}
 		if (refs.length === 0) return [];
+		if (decision !== "approved") {
+			return refs.map((ref) => ({ ref, nowHash: ref.contentHash, nowCommitSha: ref.commitSha }));
+		}
 		const resolver = this.#artefactResolver;
 		if (!resolver) {
 			throw new ArtefactVerificationError(
@@ -724,7 +732,7 @@ export class WorkflowEngine {
 		}
 		return Promise.all(
 			refs.map(async (ref) => {
-				const now = await resolver.current({ repo: ref.repo, path: ref.path });
+				const now = await resolver.current({ repo: ref.repo, path: ref.path, ref: ref.ref });
 				if (!now) {
 					throw new ArtefactVerificationError(`${ref.repo}:${ref.path} no longer exists`);
 				}

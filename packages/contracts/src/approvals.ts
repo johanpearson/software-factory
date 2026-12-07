@@ -7,6 +7,11 @@ export const ArtefactRef = z.strictObject({
 	path: z.string().min(1),
 	commitSha: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/),
 	contentHash: z.string().min(1),
+	/** The branch the commit was pushed to. Absent means the repository's default branch. */
+	ref: z
+		.string()
+		.regex(/^[A-Za-z0-9._/-]{1,250}$/)
+		.optional(),
 });
 export type ArtefactRef = z.infer<typeof ArtefactRef>;
 

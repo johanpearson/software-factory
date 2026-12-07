@@ -105,7 +105,14 @@ export function createGitPublisher(options: GitPublisherOptions): ArtefactPublis
 			const artefacts: ArtefactRef[] = [];
 			for (const { type, path } of found) {
 				const bytes = await git(["cat-file", "blob", `${commitSha}:${path}`], { binary: true });
-				artefacts.push({ type, repo, path, commitSha, contentHash: contentHashOf(bytes) });
+				artefacts.push({
+					type,
+					repo,
+					path,
+					commitSha,
+					contentHash: contentHashOf(bytes),
+					ref: branch,
+				});
 			}
 
 			await git(["push", "--porcelain", url, `${commitSha}:refs/heads/${branch}`], {

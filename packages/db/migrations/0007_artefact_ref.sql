@@ -1,0 +1,2 @@
+ALTER TABLE "artefact" ADD COLUMN "ref" text;--> statement-breakpoint
+ALTER TABLE "artefact" ADD CONSTRAINT "artefact_ref_ck" CHECK ("artefact"."ref" is null or "artefact"."ref" ~ '^[A-Za-z0-9._/-]{1,250}$');

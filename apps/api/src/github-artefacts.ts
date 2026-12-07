@@ -8,6 +8,10 @@ export const MAX_ARTEFACT_BYTES = 1024 * 1024;
 // One definition, in the engine, which also checks bytes against recorded hashes.
 export { contentHashOf };
 
+function isBranchName(name: string): boolean {
+	return /^[A-Za-z0-9._/-]{1,250}$/.test(name) && !/^[-/]|\.\.|\/\/|\/$/.test(name);
+}
+
 export interface ArtefactContentReader {
 	/** The file's bytes at exactly this commit, or null if the commit has no such file. */
 	read(ref: { repo: string; path: string; commitSha: string }): Promise<Buffer | null>;
@@ -37,18 +41,31 @@ export class GitHubArtefacts implements ArtefactResolver, ArtefactContentReader 
 		this.#baseUrl = (options.baseUrl ?? "https://api.github.com").replace(/\/+$/, "");
 	}
 
-	/** The latest commit that touched the path, and the file's hash at that commit. */
-	async current(ref: { repo: string; path: string }) {
+	/**
+	 * The latest commit that touched the path, and the file's hash at that commit. With a `ref`
+	 * (a run branch) the branch is watched; if it no longer exists, as after a merge that deleted
+	 * it, the default branch is checked instead, where the merged file now lives.
+	 */
+	async current(ref: { repo: string; path: string; ref?: string }) {
 		const path = this.#checked(ref);
+		if (ref.ref !== undefined) {
+			const onBranch = await this.#latest(ref.repo, path, ref.ref);
+			if (onBranch) return onBranch;
+		}
+		return this.#latest(ref.repo, path, undefined);
+	}
+
+	async #latest(repo: string, path: string, branch: string | undefined) {
+		const sha = branch === undefined ? "" : `sha=${encodeURIComponent(branch)}&`;
 		const commits = await this.#get(
-			`/repos/${ref.repo}/commits?path=${encodeURIComponent(path)}&per_page=1`,
+			`/repos/${repo}/commits?${sha}path=${encodeURIComponent(path)}&per_page=1`,
 			"application/vnd.github+json",
 		);
 		if (!commits) return null;
 		const [latest] = (await commits.json()) as { sha?: unknown }[];
 		if (typeof latest?.sha !== "string") return null;
 		// Read at that commit, not at the branch head, so the SHA and the hash describe one version.
-		const bytes = await this.read({ ...ref, commitSha: latest.sha });
+		const bytes = await this.read({ repo, path, commitSha: latest.sha });
 		// The latest commit touching a path can be the one that deleted it.
 		return bytes ? { commitSha: latest.sha, contentHash: contentHashOf(bytes) } : null;
 	}
@@ -74,7 +91,11 @@ export class GitHubArtefacts implements ArtefactResolver, ArtefactContentReader 
 	}
 
 	/** Validates the reference before any request. Returns the path. */
-	#checked(ref: { repo: string; path: string }): string {
+	#checked(ref: { repo: string; path: string; ref?: string }): string {
+		// The ref goes into a query string; allow only what a branch name needs.
+		if (ref.ref !== undefined && !isBranchName(ref.ref)) {
+			throw new ArtefactVerificationError(`${ref.ref.slice(0, 40)} is not a valid branch name`);
+		}
 		if (!this.#allowed.has(ref.repo)) {
 			throw new ArtefactVerificationError(`repository ${ref.repo} is not configured for artefacts`);
 		}

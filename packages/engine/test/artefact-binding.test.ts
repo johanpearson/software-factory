@@ -2,7 +2,7 @@
 import type { ArtefactRef, JobLease } from "@factory/contracts";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type ArtefactResolver, WorkflowEngine } from "../src/index.ts";
+import { type ArtefactResolver, ArtefactVerificationError, WorkflowEngine } from "../src/index.ts";
 import {
 	appRoleUrl,
 	currentStep,
@@ -19,8 +19,13 @@ const hash = (c: string) => `sha256:${c}`;
 
 // The "git" the resolver reads: tests change a file by editing this map.
 const files = new Map<string, { commitSha: string; contentHash: string }>();
+// Every question the engine asked it, to check which branch it was told to watch.
+const lookups: { repo: string; path: string; ref?: string }[] = [];
 const resolver: ArtefactResolver = {
-	current: async ({ repo, path }) => files.get(`${repo}:${path}`) ?? null,
+	current: async ({ repo, path, ref }) => {
+		lookups.push({ repo, path, ref });
+		return files.get(`${repo}:${path}`) ?? null;
+	},
 };
 
 let engine: WorkflowEngine;
@@ -352,4 +357,59 @@ describe("what the approval view shows the operator (#53)", () => {
 		expect(created.agentMessage).toBeNull();
 		expect(created.artefacts).toEqual([]);
 	});
+});
+
+// The worker pushes to `factory/run-<id>` and opens a pull request. Until it is merged, the
+// document is on that branch only, so the engine has to ask about that branch (#107).
+describe("artefacts on a run branch", () => {
+	const BRANCH = "factory/run-0b9a3c1e-6f0e-4c53-9a43-5b0c2d6a1f11";
+	const onBranch = (path: string, c: string): ArtefactRef => ({ ...ref(path, c), ref: BRANCH });
+
+	it("records the branch and shows it on the bound artefact", async () => {
+		const { runId, job } = await startRun("draft");
+		await finish(job, [onBranch("ideas/br1/assessment.md", "a")]);
+		const { rows } = await db.query("select ref from artefact where run_id = $1", [runId]);
+		expect(rows).toEqual([{ ref: BRANCH }]);
+		expect((await approvalOf(runId)).view.artefacts).toMatchObject([{ ref: BRANCH }]);
+	});
+
+	it("asks the resolver about that branch when approving", async () => {
+		const { runId, job } = await startRun("draft");
+		files.set("me/incubator:ideas/br2/assessment.md", {
+			commitSha: sha("a"),
+			contentHash: hash("a"),
+		});
+		await finish(job, [onBranch("ideas/br2/assessment.md", "a")]);
+		const { id } = await approvalOf(runId);
+		lookups.length = 0;
+		await engine.decideApproval(id, { decision: "approved", reason: "ok" }, operator);
+		expect(lookups).toEqual([
+			{ repo: "me/incubator", path: "ideas/br2/assessment.md", ref: BRANCH },
+		]);
+	});
+
+	it("still refuses to approve when the document cannot be found", async () => {
+		const { runId, job } = await startRun("draft");
+		await finish(job, [onBranch("ideas/br3/assessment.md", "a")]);
+		const { id } = await approvalOf(runId);
+		await expect(
+			engine.decideApproval(id, { decision: "approved", reason: "ok" }, operator),
+		).rejects.toThrow(ArtefactVerificationError);
+		expect((await engine.getApproval(id)).status).toBe("pending");
+	});
+
+	// Approving grants something, so it checks what is being approved. Saying no grants nothing,
+	// and must not depend on GitHub being reachable or the file being where the check looks.
+	it.each(["rejected", "changes_requested"] as const)(
+		"lets the operator decide %s without asking the resolver",
+		async (decision) => {
+			const { runId, job } = await startRun("draft");
+			await finish(job, [onBranch(`ideas/br-${decision}/assessment.md`, "a")]);
+			const { id } = await approvalOf(runId);
+			lookups.length = 0;
+			const result = await engine.decideApproval(id, { decision, reason: "no" }, operator);
+			expect(result.result).toBe("decided");
+			expect(lookups).toEqual([]);
+		},
+	);
 });

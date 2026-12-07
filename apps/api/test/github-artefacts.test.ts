@@ -83,6 +83,72 @@ describe("GitHubArtefacts.current", () => {
 	});
 });
 
+const RUN_BRANCH = "factory/run-0b9a3c1e-6f0e-4c53-9a43-5b0c2d6a1f11";
+
+// The worker pushes to a run branch and opens a pull request, so until it is merged the document
+// is on that branch and not on the default one (#107).
+describe("GitHubArtefacts.current on a run branch", () => {
+	it("finds a document that exists only on the branch it is told to watch", async () => {
+		const path = nextPath();
+		const sha = github.commit(REPO, path, "draft", RUN_BRANCH);
+		expect(await resolver.current({ repo: REPO, path, ref: RUN_BRANCH })).toEqual({
+			commitSha: sha,
+			contentHash: contentHashOf(Buffer.from("draft")),
+		});
+		// Without the branch it looks at the default one, where the file is not.
+		expect(await resolver.current({ repo: REPO, path })).toBeNull();
+	});
+
+	it("reports the newest commit on that branch, not the default branch's", async () => {
+		const path = nextPath();
+		github.commit(REPO, path, "on main");
+		github.commit(REPO, path, "first draft", RUN_BRANCH);
+		const edited = github.commit(REPO, path, "edited in review", RUN_BRANCH);
+		expect(await resolver.current({ repo: REPO, path, ref: RUN_BRANCH })).toMatchObject({
+			commitSha: edited,
+		});
+	});
+
+	it("asks GitHub for that branch with the sha parameter", async () => {
+		const path = nextPath();
+		github.commit(REPO, path, "x", RUN_BRANCH);
+		github.requests.length = 0;
+		await resolver.current({ repo: REPO, path, ref: RUN_BRANCH });
+		expect(github.requests[0]).toContain(`sha=${encodeURIComponent(RUN_BRANCH)}`);
+	});
+
+	// The pull request is merged and GitHub deletes the branch before the operator decides.
+	it("falls back to the default branch when the branch is gone", async () => {
+		const path = nextPath();
+		github.commit(REPO, path, "final", RUN_BRANCH);
+		const merged = github.commit(REPO, path, "final");
+		github.dropBranch(REPO, RUN_BRANCH);
+		expect(await resolver.current({ repo: REPO, path, ref: RUN_BRANCH })).toEqual({
+			commitSha: merged,
+			contentHash: contentHashOf(Buffer.from("final")),
+		});
+	});
+
+	it("answers null when the branch is gone and the file never reached the default branch", async () => {
+		const path = nextPath();
+		github.commit(REPO, path, "lost", RUN_BRANCH);
+		github.dropBranch(REPO, RUN_BRANCH);
+		expect(await resolver.current({ repo: REPO, path, ref: RUN_BRANCH })).toBeNull();
+	});
+
+	// The ref goes into a URL query string, so only what a branch name needs is allowed.
+	it.each(["x&path=other.md", "a b", "../main", "-flag", "a?b", "x".repeat(300), ""])(
+		"refuses the branch %j without calling GitHub",
+		async (ref) => {
+			github.requests.length = 0;
+			await expect(resolver.current({ repo: REPO, path: nextPath(), ref })).rejects.toThrow(
+				/not a valid branch/,
+			);
+			expect(github.requests).toEqual([]);
+		},
+	);
+});
+
 describe("GitHubArtefacts safety", () => {
 	it("refuses a repository that is not configured, without calling GitHub", async () => {
 		const before = github.requests.length;
@@ -132,8 +198,8 @@ describe("GitHubArtefacts safety", () => {
 });
 
 /** A pending approval bound to the file as it is now; returns the approval and artefact ids. */
-async function approvalFor(path: string, content: string) {
-	const commitSha = github.commit(REPO, path, content);
+async function approvalFor(path: string, content: string, branch?: string) {
+	const commitSha = github.commit(REPO, path, content, branch);
 	const approval = await engine.createApproval(
 		{
 			kind: "merge",
@@ -148,6 +214,7 @@ async function approvalFor(path: string, content: string) {
 					path,
 					commitSha,
 					contentHash: contentHashOf(Buffer.from(content)),
+					ref: branch,
 				},
 			],
 		},
@@ -193,6 +260,47 @@ describe("approvals with the real resolver", () => {
 		await expect(
 			engine.decideApproval(approvalId, { decision: "approved", reason: "ok" }, operator),
 		).rejects.toThrow(/no longer exists/);
+	});
+});
+
+describe("approvals for a document on a run branch (#107)", () => {
+	const decide = (id: string, decision: "approved" | "rejected") =>
+		engine.decideApproval(id, { decision, reason: "because" }, operator);
+
+	it("can be approved while the pull request is unmerged", async () => {
+		const { approvalId } = await approvalFor(nextPath(), "draft", RUN_BRANCH);
+		expect((await decide(approvalId, "approved")).result).toBe("decided");
+	});
+
+	it("is invalidated when a commit lands on the run branch after the request", async () => {
+		const path = nextPath();
+		const { approvalId } = await approvalFor(path, "draft", RUN_BRANCH);
+		const edit = github.commit(REPO, path, "edited in the pull request", RUN_BRANCH);
+		const result = await decide(approvalId, "approved");
+		if (result.result !== "invalidated") throw new Error(`expected invalidated: ${result.result}`);
+		expect(result.replacement.artefacts).toMatchObject([{ commitSha: edit, ref: RUN_BRANCH }]);
+	});
+
+	it("can still be approved after the pull request is merged and its branch deleted", async () => {
+		const path = nextPath();
+		const { approvalId } = await approvalFor(path, "final", RUN_BRANCH);
+		github.commit(REPO, path, "final");
+		github.dropBranch(REPO, RUN_BRANCH);
+		expect((await decide(approvalId, "approved")).result).toBe("decided");
+	});
+
+	it("can be rejected even when the document is on no branch any more", async () => {
+		const path = nextPath();
+		const { approvalId } = await approvalFor(path, "lost", RUN_BRANCH);
+		github.dropBranch(REPO, RUN_BRANCH);
+		expect((await decide(approvalId, "rejected")).result).toBe("decided");
+	});
+
+	it("cannot be approved when the document is on no branch any more", async () => {
+		const path = nextPath();
+		const { approvalId } = await approvalFor(path, "lost", RUN_BRANCH);
+		github.dropBranch(REPO, RUN_BRANCH);
+		await expect(decide(approvalId, "approved")).rejects.toThrow(/no longer exists/);
 	});
 });
 
