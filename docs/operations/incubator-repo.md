@@ -90,6 +90,8 @@ FACTORY_WORKER_GITHUB_TOKEN=<the factory-incubator-worker token>
 
 After an `agent_task` step finishes and its declared files exist, the worker commits those files as "Software Factory", pushes the run branch `factory/run-<run id>` and reports the commit SHA and content hash of each file. It refuses to push any other branch, so the default branch is never touched. It turns off git hooks for these commands. If either setting is missing, a step that declares artefacts fails with a message saying so. The token goes only to the `git push` child process; the agent session has ended by then and never sees it.
 
+At startup the worker asks GitHub once whether this token can see the repository and write to it. If GitHub rejects it (expired, revoked, copied wrongly, or too narrow), the worker stops and says which. If GitHub cannot be reached, it warns and carries on.
+
 Opening a pull request from the run branch is not automated yet; merging to the default branch is Phase 2.
 
 ## 5. Check the tokens
