@@ -7,9 +7,11 @@ export const HealthResponse = z.object({
 export type HealthResponse = z.infer<typeof HealthResponse>;
 
 export * from "./approvals.ts";
+export * from "./assessment.ts";
 export * from "./auth.ts";
 export * from "./ideas.ts";
 export * from "./runs.ts";
+export * from "./step-variables.ts";
 export * from "./usage.ts";
 export * from "./worker.ts";
 export * from "./workflow.ts";

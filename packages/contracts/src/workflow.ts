@@ -1,6 +1,7 @@
 // Workflow definitions are data, not code (ADR 0009). The engine validates a definition with
 // these schemas when it is registered, so a broken graph never reaches a run.
 import { z } from "zod";
+import { isStepVariable, placeholdersIn } from "./step-variables.ts";
 
 export const STEP_KEY_PATTERN = /^[a-z][a-z0-9_]*$/;
 export const StepKey = z.string().regex(STEP_KEY_PATTERN, "lower_snake_case step key");
@@ -129,6 +130,16 @@ export const WorkflowDefinition = z
 			}
 		}
 		for (const [key, step] of Object.entries(def.steps)) {
+			if (step.type === "agent_task") {
+				const texts = [step.instructions, ...step.produces.map((p) => p.path)];
+				for (const name of texts.flatMap(placeholdersIn).filter((n) => !isStepVariable(n))) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["steps", key],
+						message: `unknown step variable {${name}}`,
+					});
+				}
+			}
 			if (step.type === "approval" && step.bind !== undefined) {
 				const target = def.steps[step.bind];
 				if (target?.type !== "agent_task" || target.produces.length === 0) {

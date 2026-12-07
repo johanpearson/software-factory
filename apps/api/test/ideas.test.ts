@@ -4,6 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { buildApp } from "../src/app.ts";
 import type { AuthModule } from "../src/auth/index.ts";
+import { registerShippedWorkflows } from "./shipped-workflows.ts";
 
 const operator: Actor = { type: "operator", id: "operator" };
 const worker: Actor = { type: "worker", id: "11111111-1111-4111-8111-111111111111" };
@@ -23,24 +24,7 @@ beforeAll(async () => {
 	engine = new WorkflowEngine({ connectionString: inject("appUrl"), pollingIntervalSeconds: 0.5 });
 	await engine.start();
 	app = buildApp({ engine, auth });
-	await engine.registerDefinition(
-		{
-			key: "opportunity.assess",
-			version: 1,
-			start: "gate",
-			steps: {
-				gate: {
-					type: "approval",
-					kind: "stage_gate",
-					risk: "low",
-					requestedAction: "Approve",
-					reason: "Test",
-					next: [{ to: "$succeed" }],
-				},
-			},
-		},
-		operator,
-	);
+	await registerShippedWorkflows(engine, operator);
 });
 
 afterAll(async () => {

@@ -6,6 +6,7 @@ import { createOperatorAuth, createWorkerAuthenticate, firstOf } from "./auth/in
 import { bootstrap } from "./bootstrap.ts";
 import { operatorPasswordHash, operatorTotpSecret } from "./config.ts";
 import { GitHubArtefacts } from "./github-artefacts.ts";
+import { loadWorkflowFiles } from "./workflow-files.ts";
 
 const { config, secrets, log } = bootstrap(process.env);
 const databaseUrl = reveal(await secrets.require("APP_DATABASE_URL"));
@@ -33,6 +34,15 @@ const engine = new WorkflowEngine({
 	artefactResolver: githubArtefacts,
 });
 await engine.start();
+// A bad file stops the API here, naming the file, instead of failing when someone starts a run.
+for (const definition of loadWorkflowFiles(config.FACTORY_AI_DIR)) {
+	const { created } = await engine.registerDefinition(definition, {
+		type: "system",
+		id: "api-startup",
+	});
+	if (created)
+		log.info({ key: definition.key, version: definition.version }, "workflow registered");
+}
 const handle = createDb(databaseUrl);
 
 const operatorAuth = createOperatorAuth({
