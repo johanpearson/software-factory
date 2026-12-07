@@ -6,6 +6,7 @@
 
 import type {
 	ApprovalView,
+	ArtefactRef,
 	CreateApprovalRequest,
 	CreateIdeaRequest,
 	DecideApprovalRequest,
@@ -31,6 +32,7 @@ import { DEFAULT_PAUSE_SECONDS, MAX_PAUSE_SECONDS, MIN_PAUSE_SECONDS } from "@fa
 import {
 	type actorTypes,
 	approval,
+	artefact,
 	auditEvent,
 	idea,
 	jobLease,
@@ -444,6 +446,22 @@ export class WorkflowEngine {
 			await audit(tx.db, actor, "idea.assessment_started", "idea", ideaId, { runId });
 			return { runId };
 		});
+	}
+
+	/** One recorded artefact reference. The content stays in git; callers read it by commit. */
+	async getArtefact(artefactId: string): Promise<ArtefactRef & { id: string }> {
+		const [row] = await this.#read((db) =>
+			db.select().from(artefact).where(eq(artefact.id, artefactId)),
+		);
+		if (!row) throw new NotFoundError(`no artefact ${artefactId}`);
+		return {
+			id: row.id,
+			type: row.type,
+			repo: row.repo,
+			path: row.path,
+			commitSha: row.commitSha,
+			contentHash: row.contentHash,
+		};
 	}
 
 	async listRuns(filter: { status?: string; limit?: number } = {}): Promise<RunSummary[]> {

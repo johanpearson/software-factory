@@ -12,6 +12,7 @@ import { createLogger, type Logger, Redactor } from "@factory/secrets";
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from "fastify";
 import { ZodError } from "zod";
 import { type ApprovalsDeps, registerApprovalRoutes } from "./approvals-routes.ts";
+import { type ArtefactsDeps, registerArtefactRoutes } from "./artefacts-routes.ts";
 import {
 	type AuthModule,
 	CsrfError,
@@ -34,12 +35,16 @@ declare module "fastify" {
 	}
 }
 
-export interface AppDeps extends Omit<ApprovalsDeps, "engine">, Omit<WorkerDeps, "engine"> {
+export interface AppDeps
+	extends Omit<ApprovalsDeps, "engine">,
+		Omit<WorkerDeps, "engine">,
+		Omit<ArtefactsDeps, "engine"> {
 	engine: ApprovalsDeps["engine"] &
 		WorkerDeps["engine"] &
 		RunsDeps["engine"] &
 		UsageDeps["engine"] &
-		IdeasDeps["engine"];
+		IdeasDeps["engine"] &
+		ArtefactsDeps["engine"];
 	auth: AuthModule;
 }
 
@@ -108,6 +113,7 @@ export function buildApp(
 		registerApprovalRoutes(app, deps);
 		registerRunRoutes(app, deps);
 		registerIdeaRoutes(app, deps);
+		registerArtefactRoutes(app, deps);
 		registerUsageRoutes(app, deps);
 		registerWorkerRoutes(app, deps);
 	}
