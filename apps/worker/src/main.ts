@@ -4,6 +4,7 @@ import { ApiError, createWorkerApi } from "./api-client.ts";
 import { Config } from "./config.ts";
 import { checkPushToken } from "./github-token-check.ts";
 import { createGitPublisher } from "./runtime/publish-artefacts.ts";
+import { createPullRequestOpener } from "./runtime/pull-request.ts";
 import { loadRoles } from "./runtime/role-files.ts";
 import { runJob } from "./runtime/run-job.ts";
 import { assertSubscriptionEnvironment } from "./subscription-guard.ts";
@@ -44,6 +45,11 @@ async function main(): Promise<void> {
 					repo: config.FACTORY_INCUBATOR_REPO,
 					token: pushToken,
 					redact: (text) => redactor.redact(text),
+					openPullRequest: createPullRequestOpener({
+						repo: config.FACTORY_INCUBATOR_REPO,
+						token: pushToken,
+						redact: (text) => redactor.redact(text),
+					}),
 				})
 			: undefined;
 	if (!publisher) {

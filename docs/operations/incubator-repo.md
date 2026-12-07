@@ -65,6 +65,8 @@ Use two tokens so that the API, which only reads, cannot write. For each:
 
 GitHub adds **Metadata: Read-only** on its own. Leave it.
 
+After a push, the worker opens one pull request per run branch into the repository's default branch, or reuses the one that is open. The approval card links to it. If the token lacks the Pull requests permission, the step still succeeds because the document is already pushed and recorded. The card has no link, and the worker logs `could not open the pull request` with GitHub's reason.
+
 ## 4. Store the tokens
 
 Never put a token in the repository, in a prompt, or in a chat. Store them where the secret resolver looks ([06 §3](../phase-0/06-security-model.md)).

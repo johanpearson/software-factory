@@ -48,7 +48,7 @@ test("operator signs in, finds the run, approves it with a reason", async () => 
 	// The seeded run waits at its approval.
 	await page.getByRole("link", { name: "Runs" }).click();
 	await expect(page.getByRole("link", { name: "e2e.brief v1" })).toBeVisible();
-	await expect(page.getByRole("cell", { name: "waiting_approval" })).toBeVisible();
+	await expect(page.getByRole("row", { name: /e2e\.brief v1\s+waiting_approval/ })).toBeVisible();
 
 	await page.getByRole("link", { name: "Approvals" }).click();
 
@@ -56,6 +56,11 @@ test("operator signs in, finds the run, approves it with a reason", async () => 
 	const assessmentCard = page.getByRole("article", { name: "Accept the e2e opportunity" });
 	await expect(assessmentCard.getByRole("heading", { name: "E2E assessment" })).toBeVisible();
 	await expect(assessmentCard).toContainText("The case for it.");
+	// The agent's own account, and the pull request where the diff can be read.
+	await expect(assessmentCard).toContainText("Pursue: the gap is real.");
+	await expect(
+		assessmentCard.getByRole("link", { name: "Review the diff in the pull request" }),
+	).toHaveAttribute("href", "https://github.com/e2e/incubator/pull/1");
 	// The front matter is shown as a line, not as markdown.
 	await expect(assessmentCard).toContainText("Verdict: pursue · Score: 72");
 	await expect(assessmentCard.getByRole("link", { name: /Commit aaaaaaaaaaaa/ })).toBeVisible();

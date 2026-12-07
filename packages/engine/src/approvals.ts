@@ -140,8 +140,15 @@ export async function boundArtefacts(db: Db, approvalId: string): Promise<BoundA
 		.orderBy(artefact.repo, artefact.path);
 }
 
-/** The final message of the step run that produced an approval's artefacts, if it left one. */
-async function agentMessageOf(db: Db, approvalId: string): Promise<string | null> {
+// Only a pull request on github.com may reach the card, which renders it as a link. The worker
+// writes the URL, but the output is free-form JSON, so the shape is checked here.
+const PULL_REQUEST_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
+
+/** What the step run that produced an approval's artefacts reported, as the card shows it. */
+async function producerReportOf(
+	db: Db,
+	approvalId: string,
+): Promise<{ agentMessage: string | null; pullRequestUrl: string | null }> {
 	const [row] = await db
 		.select({ output: stepRun.output })
 		.from(approvalArtefact)
@@ -149,8 +156,14 @@ async function agentMessageOf(db: Db, approvalId: string): Promise<string | null
 		.innerJoin(stepRun, eq(stepRun.id, artefact.stepRunId))
 		.where(eq(approvalArtefact.approvalId, approvalId))
 		.limit(1);
-	const result = (row?.output as { result?: unknown } | null)?.result;
-	return typeof result === "string" && result !== "" ? result : null;
+	const output = (row?.output ?? {}) as { result?: unknown; pullRequestUrl?: unknown };
+	return {
+		agentMessage: typeof output.result === "string" && output.result !== "" ? output.result : null,
+		pullRequestUrl:
+			typeof output.pullRequestUrl === "string" && PULL_REQUEST_URL.test(output.pullRequestUrl)
+				? output.pullRequestUrl
+				: null,
+	};
 }
 
 export async function loadApprovals(db: Db, where?: SQL): Promise<ApprovalView[]> {
@@ -177,7 +190,7 @@ export async function loadApprovals(db: Db, where?: SQL): Promise<ApprovalView[]
 			decidedAt: row.decidedAt?.toISOString() ?? null,
 			expiresAt: row.expiresAt?.toISOString() ?? null,
 			artefacts: await boundArtefacts(db, row.id),
-			agentMessage: await agentMessageOf(db, row.id),
+			...(await producerReportOf(db, row.id)),
 		})),
 	);
 }

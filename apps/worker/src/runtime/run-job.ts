@@ -206,7 +206,18 @@ async function execute(
 				"files outside the declared paths were not committed",
 			);
 		}
-		return { ...result, artefacts: published.artefacts };
+		if (published.pullRequestError) {
+			// The document is pushed and recorded, so this is not worth failing the step for.
+			log.warn({ reason: published.pullRequestError }, "could not open the pull request");
+		}
+		return {
+			...result,
+			artefacts: published.artefacts,
+			output: {
+				...(result.output as Record<string, unknown>),
+				...(published.pullRequestUrl ? { pullRequestUrl: published.pullRequestUrl } : {}),
+			},
+		};
 	} catch (err) {
 		// Usually the network or GitHub; the files are still in the worktree for the retry.
 		return failed(
