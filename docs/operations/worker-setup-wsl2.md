@@ -139,7 +139,7 @@ What the launcher does, so you know what to check when it refuses to start:
 
 1. Refuses to run if any `ANTHROPIC_*` or `CLAUDE_CODE_USE_*` variable is set, even an empty one. It prints the names, not the values.
 2. Refuses to run from `/mnt/...`.
-3. Reads `~/.factory/worker.env`. The file must be mode 600 and hold only the four `FACTORY_*` settings. The script reads it line by line and never runs it.
+3. Reads `~/.factory/worker.env`. The file must be mode 600 and hold only the named `FACTORY_*` settings: the four that enrolment writes, plus `FACTORY_INCUBATOR_REPO` and `FACTORY_WORKER_GITHUB_TOKEN` ([incubator setup](incubator-repo.md#4-store-the-tokens)). The script reads it line by line and never runs it.
 4. Loads nvm and selects the Node version from `.nvmrc`.
 5. Starts the worker with a minimal environment: `PATH`, `HOME`, `USER`, `LANG`, `TERM` and the `FACTORY_*` settings. Nothing else from your shell reaches it.
 

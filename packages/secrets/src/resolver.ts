@@ -15,6 +15,7 @@ export const SECRET_NAMES = [
 	"APP_DATABASE_PASSWORD",
 	"FACTORY_WORKER_TOKEN",
 	"GITHUB_TOKEN",
+	"FACTORY_WORKER_GITHUB_TOKEN",
 ] as const;
 export type SecretName = (typeof SECRET_NAMES)[number];
 

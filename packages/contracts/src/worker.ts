@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ArtefactRef } from "./approvals.ts";
 
 // Wire contracts between the API and the pull-based worker (issue #10, 02 Â§3).
 
@@ -135,6 +136,9 @@ export const JobResult = z.discriminatedUnion("status", [
 		status: z.literal("completed"),
 		outcome: z.string().min(1).max(100),
 		output: z.unknown().optional(),
+		// Files the worker committed and pushed for the step's `produces` (ADR 0007). The engine
+		// binds them to a later approval (#43).
+		artefacts: z.array(ArtefactRef).default([]),
 	}),
 	z.strictObject({
 		status: z.literal("failed"),

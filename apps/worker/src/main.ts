@@ -2,6 +2,7 @@ import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createLogger, createSecretResolver, envSource, Redactor, reveal } from "@factory/secrets";
 import { ApiError, createWorkerApi } from "./api-client.ts";
 import { Config } from "./config.ts";
+import { createGitPublisher } from "./runtime/publish-artefacts.ts";
 import { loadRoles } from "./runtime/role-files.ts";
 import { runJob } from "./runtime/run-job.ts";
 import { assertSubscriptionEnvironment } from "./subscription-guard.ts";
@@ -24,6 +25,23 @@ async function main(): Promise<void> {
 		// Issued once by POST /worker/enrol (docs/operations/worker-protocol.md).
 		token: reveal(await secrets.require("FACTORY_WORKER_TOKEN")),
 	});
+
+	// Without both the repository and the push token, steps that declare artefacts fail clearly
+	// instead of leaving the operator to read the branch by hand.
+	const pushToken = await secrets.find("FACTORY_WORKER_GITHUB_TOKEN");
+	const publisher =
+		config.FACTORY_INCUBATOR_REPO && pushToken
+			? createGitPublisher({
+					repo: config.FACTORY_INCUBATOR_REPO,
+					token: pushToken,
+					redact: (text) => redactor.redact(text),
+				})
+			: undefined;
+	if (!publisher) {
+		log.warn(
+			"FACTORY_INCUBATOR_REPO or FACTORY_WORKER_GITHUB_TOKEN is not set; artefact steps will fail",
+		);
+	}
 
 	const stop = new AbortController();
 	for (const signal of ["SIGINT", "SIGTERM"] as const) {
@@ -56,6 +74,7 @@ async function main(): Promise<void> {
 				repoDir: config.FACTORY_REPO_DIR,
 				workspacesRoot: config.FACTORY_WORKSPACES_DIR,
 				log,
+				publisher,
 			});
 		} catch (err) {
 			if (stop.signal.aborted) break;

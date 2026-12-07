@@ -14,6 +14,7 @@ const ALLOWED = [
 	"apps/api/src/server.ts", // database URL, operator credential checks, GitHub API header
 	"apps/api/src/worker-code.ts", // database connection string
 	"apps/worker/src/main.ts", // bearer token for the API client
+	"apps/worker/src/runtime/publish-artefacts.ts", // Basic auth header for `git push`, in the git child only
 	"packages/db/src/migrate-cli.ts", // owner connection string and app role password
 ];
 
