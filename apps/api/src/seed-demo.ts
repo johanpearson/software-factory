@@ -2,6 +2,8 @@
 // database:
 //   pnpm --filter @factory/api seed:demo          a run waiting at an approval (no worker needed)
 //   pnpm --filter @factory/api seed:demo agent-slow   same, but waits first (kill test)
+//   pnpm --filter @factory/api seed:demo artefact a no-Bash role writes a file; the worker commits
+//                                                 and pushes it to the incubator (issue #51)
 //   pnpm --filter @factory/api seed:demo agent    an agent writes and commits a file, then waits
 //                                                 at an approval (needs the worker, issue #14)
 import { WorkflowEngine } from "@factory/engine";
@@ -64,6 +66,42 @@ const agentThenApproval = {
 	},
 } as const;
 
+// Checks the worker's commit and push (#51). `product_manager` has no Bash, so the only way the
+// file reaches git is the worker committing it. Needs FACTORY_INCUBATOR_REPO and
+// FACTORY_WORKER_GITHUB_TOKEN in the worker's env file, and FACTORY_REPO_DIR set to a clone of
+// the incubator.
+const artefactThenApproval = {
+	key: "demo.artefact",
+	version: 1,
+	start: "write",
+	steps: {
+		write: {
+			type: "agent_task",
+			role: "product_manager",
+			instructions: [
+				"Use the Write tool to create the file ideas/demo/brief.md in the current directory.",
+				"It is a short product brief for an imaginary tool that tells a solo developer which of their GitHub issues to do next: one title line, one paragraph, and three bullet points.",
+				"Do not run git. The worker commits the file for you. Finish by naming the file in one sentence.",
+			].join("\n"),
+			produces: [{ type: "demo_brief", path: "ideas/demo/brief.md" }],
+			next: [{ to: "review" }],
+		},
+		review: {
+			type: "approval",
+			kind: "stage_gate",
+			risk: "low",
+			requestedAction: "Approve the demo brief",
+			reason:
+				"Seeded by seed:demo artefact. Check that factory/run-<run id> exists in the incubator.",
+			next: [
+				{ when: { outcome: "approved" }, to: "$succeed" },
+				{ when: { outcome: "changes_requested" }, to: "write" },
+				{ when: { outcome: "rejected" }, to: "$fail" },
+			],
+		},
+	},
+} as const;
+
 // For the kill test: a write outside the worktree is not pre-approved, so the session waits in
 // the approvals inbox while still holding its lease. That gives the operator time to kill the
 // worker. (`sleep` does not work: the sandbox allows it and the agent can background it.)
@@ -90,7 +128,9 @@ const definition =
 		? agentSlow
 		: process.argv[2] === "agent"
 			? agentThenApproval
-			: approvalOnly;
+			: process.argv[2] === "artefact"
+				? artefactThenApproval
+				: approvalOnly;
 const engine = new WorkflowEngine({ connectionString: databaseUrl });
 await engine.start();
 try {
