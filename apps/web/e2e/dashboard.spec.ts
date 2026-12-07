@@ -1,12 +1,46 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { currentTotp, PASSWORD } from "./login.ts";
 
-test("operator signs in, finds the run, approves it with a reason", async ({ page }) => {
-	await page.goto("/");
+// A TOTP code works once, so the whole file signs in once and its tests share the page.
+test.describe.configure({ mode: "serial" });
+let page: Page;
 
+test.beforeAll(async ({ browser }) => {
+	page = await browser.newPage();
+	await page.goto("/");
 	await page.getByLabel("Password").fill(PASSWORD);
 	await page.getByLabel("Authenticator code").fill(currentTotp());
 	await page.getByRole("button", { name: "Sign in" }).click();
+});
+
+test.afterAll(async () => {
+	await page.close();
+});
+
+test("operator captures an idea and starts its assessment", async () => {
+	await page.getByRole("link", { name: "Ideas" }).click();
+	await expect(page.getByText("No ideas yet.")).toBeVisible();
+
+	await page.getByLabel("Title").fill("Issue picker");
+	await page.getByLabel("Description").fill("Tells me which GitHub issue to do next.");
+	await page.getByLabel("Tags (comma separated)").fill("dev, tools");
+	await page.getByRole("button", { name: "Capture idea" }).click();
+
+	// Capturing lands on the idea, where the assessment starts.
+	await expect(page.getByRole("heading", { name: "Issue picker" })).toBeVisible();
+	await expect(page.getByText("Status: captured")).toBeVisible();
+	await page.getByRole("button", { name: "Start opportunity assessment" }).click();
+	await page.getByRole("link", { name: "Open the assessment run" }).click();
+	await expect(page.getByRole("heading", { name: "opportunity.assess v1" })).toBeVisible();
+
+	// The list shows the idea as assessing.
+	await page.getByRole("link", { name: "Ideas" }).click();
+	await expect(page.getByRole("row", { name: /Issue picker\s+assessing/ })).toBeVisible();
+});
+
+test("operator signs in, finds the run, approves it with a reason", async () => {
+	// A reload keeps the session: the cookie is HTTP-only and the CSRF token comes back with it.
+	await page.goto("/#/overview");
 
 	// The overview is the landing page and says an approval is waiting.
 	await expect(page.getByRole("link", { name: "2 pending approvals" })).toBeVisible();

@@ -4,6 +4,8 @@ export type Route =
 	| { kind: "overview" }
 	| { kind: "runs" }
 	| { kind: "run"; id: string }
+	| { kind: "ideas" }
+	| { kind: "idea"; id: string }
 	| { kind: "approvals" }
 	| { kind: "usage" }
 	| { kind: "not_found" };
@@ -17,6 +19,8 @@ export function parseRoute(hash: string): Route {
 	}
 	if (first === "runs" && parts.length === 1) return { kind: "runs" };
 	if (first === "runs" && second && parts.length === 2) return { kind: "run", id: second };
+	if (first === "ideas" && parts.length === 1) return { kind: "ideas" };
+	if (first === "ideas" && second && parts.length === 2) return { kind: "idea", id: second };
 	if (first === "approvals" && parts.length === 1) return { kind: "approvals" };
 	if (first === "usage" && parts.length === 1) return { kind: "usage" };
 	return { kind: "not_found" };

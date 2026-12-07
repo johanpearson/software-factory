@@ -15,6 +15,12 @@ describe("parseRoute", () => {
 		expect(parseRoute("#/usage")).toEqual({ kind: "usage" });
 	});
 
+	it("reads the idea list and one idea", () => {
+		expect(parseRoute("#/ideas")).toEqual({ kind: "ideas" });
+		expect(parseRoute("#/ideas/abc")).toEqual({ kind: "idea", id: "abc" });
+		expect(parseRoute("#/ideas/abc/extra")).toEqual({ kind: "not_found" });
+	});
+
 	it("does not guess at anything else", () => {
 		expect(parseRoute("#/runs/abc/extra")).toEqual({ kind: "not_found" });
 		expect(parseRoute("#/nope")).toEqual({ kind: "not_found" });

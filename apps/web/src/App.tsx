@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import { z } from "zod";
 import { ApiError, apiGet, apiPost, forgetSession, rememberSession } from "./api.ts";
 import { Approvals } from "./pages/Approvals.tsx";
+import { IdeaDetail } from "./pages/IdeaDetail.tsx";
+import { Ideas } from "./pages/Ideas.tsx";
 import { Login } from "./pages/Login.tsx";
 import { Overview } from "./pages/Overview.tsx";
 import { RunDetail } from "./pages/RunDetail.tsx";
@@ -52,7 +54,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
 			<header>
 				<strong>Software Factory</strong>
 				<nav>
-					<a href="#/overview">Overview</a> <a href="#/runs">Runs</a>{" "}
+					<a href="#/overview">Overview</a> <a href="#/ideas">Ideas</a> <a href="#/runs">Runs</a>{" "}
 					<a href="#/approvals">Approvals</a> <a href="#/usage">Usage</a>
 				</nav>
 				<button type="button" onClick={logout}>
@@ -61,6 +63,8 @@ function Shell({ onLogout }: { onLogout: () => void }) {
 			</header>
 			<main>
 				{route.kind === "overview" && <Overview />}
+				{route.kind === "ideas" && <Ideas />}
+				{route.kind === "idea" && <IdeaDetail id={route.id} />}
 				{route.kind === "runs" && <Runs />}
 				{route.kind === "run" && <RunDetail id={route.id} />}
 				{route.kind === "approvals" && <Approvals />}
