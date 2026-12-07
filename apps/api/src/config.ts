@@ -7,6 +7,12 @@ const Config = z.object({
 	// Localhost only until hosting is decided (ADR 0003).
 	API_HOST: z.enum(["127.0.0.1", "localhost", "::1"]).default("127.0.0.1"),
 	LOG_LEVEL: z.enum(["trace", "debug", "info", "warn", "error", "fatal", "silent"]).default("info"),
+	// The repository that holds documents for ideas without a product repo (docs/operations/incubator-repo.md).
+	// With GITHUB_TOKEN it enables artefact verification and the content endpoint.
+	FACTORY_INCUBATOR_REPO: z
+		.string()
+		.regex(/^[\w.-]+\/[\w.-]+$/, "expected owner/name")
+		.optional(),
 	// A dotenv file outside the repo that holds secrets (06 §3). Optional: the environment also works.
 	FACTORY_SECRETS_FILE: z.string().min(1).optional(),
 });

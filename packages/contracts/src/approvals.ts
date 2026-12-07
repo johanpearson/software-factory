@@ -75,3 +75,14 @@ export const DecideApprovalResponse = z.discriminatedUnion("result", [
 	}),
 ]);
 export type DecideApprovalResponse = z.infer<typeof DecideApprovalResponse>;
+
+/**
+ * `contentHash` is `sha256:` followed by the hex SHA-256 of the file's bytes. The API's resolver
+ * and the worker both compute it, so an approval is valid only for exactly these bytes.
+ */
+export const ArtefactContent = ArtefactRef.extend({
+	id: z.uuid(),
+	// The markdown at `commitSha`, not at the head of the branch.
+	content: z.string(),
+});
+export type ArtefactContent = z.infer<typeof ArtefactContent>;

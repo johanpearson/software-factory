@@ -4,13 +4,28 @@ import { buildApp } from "./app.ts";
 import { createOperatorAuth, createWorkerAuthenticate, firstOf } from "./auth/index.ts";
 import { bootstrap } from "./bootstrap.ts";
 import { operatorPasswordHash, operatorTotpSecret } from "./config.ts";
+import { GitHubArtefacts } from "./github-artefacts.ts";
 
 const { config, secrets, log } = bootstrap(process.env);
 const databaseUrl = await secrets.require("APP_DATABASE_URL");
 const passwordHash = operatorPasswordHash.parse(await secrets.require("OPERATOR_PASSWORD_HASH"));
 const totpSecret = operatorTotpSecret.parse(await secrets.require("OPERATOR_TOTP_SECRET"));
 
-const engine = new WorkflowEngine({ connectionString: databaseUrl });
+// Without both the token and the repository, approvals bound to artefacts fail closed (the
+// engine refuses to decide them) and the content endpoint answers 503.
+const githubToken = await secrets.find("GITHUB_TOKEN");
+const githubArtefacts =
+	githubToken && config.FACTORY_INCUBATOR_REPO
+		? new GitHubArtefacts({ token: githubToken, allowedRepos: [config.FACTORY_INCUBATOR_REPO] })
+		: undefined;
+if (!githubArtefacts) {
+	log.warn("GITHUB_TOKEN or FACTORY_INCUBATOR_REPO is not set; artefact approvals are disabled");
+}
+
+const engine = new WorkflowEngine({
+	connectionString: databaseUrl,
+	artefactResolver: githubArtefacts,
+});
 await engine.start();
 const handle = createDb(databaseUrl);
 
@@ -26,6 +41,7 @@ const app = buildApp(
 			...operatorAuth,
 			authenticate: firstOf(operatorAuth.authenticate, createWorkerAuthenticate(engine)),
 		},
+		artefacts: githubArtefacts,
 	},
 	log,
 );
