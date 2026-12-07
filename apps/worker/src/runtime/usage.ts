@@ -27,19 +27,22 @@ export function usageFromResult(result: SDKResultMessage, role?: string): UsageR
 }
 
 /**
- * A session can use several models: the SDK may route helper work to a small one. Record the
- * model that handled the most tokens, since that is the one that did the work. Cache tokens count
- * because a long session is mostly cache reads.
+ * A session can use several models: the SDK runs helper work, such as summarising a fetched page,
+ * on a small one. Real sessions showed the helper reads the most tokens while the role's model
+ * writes the document, so token counts pick the wrong one. Record the model that cost the most:
+ * the larger model's price per token outweighs the helper's volume. Tokens break a tie.
  */
 export function dominantModel(modelUsage: SDKResultMessage["modelUsage"]): string | undefined {
 	let best: string | undefined;
+	let bestCost = -1;
 	let bestTokens = -1;
 	for (const [model, u] of Object.entries(modelUsage)) {
-		const total =
+		const tokens =
 			u.inputTokens + u.outputTokens + u.cacheReadInputTokens + u.cacheCreationInputTokens;
-		if (total > bestTokens) {
+		if (u.costUSD > bestCost || (u.costUSD === bestCost && tokens > bestTokens)) {
 			best = model;
-			bestTokens = total;
+			bestCost = u.costUSD;
+			bestTokens = tokens;
 		}
 	}
 	return best;

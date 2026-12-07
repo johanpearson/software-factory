@@ -33,6 +33,7 @@ const success = {
 	usage,
 	modelUsage: {
 		"claude-haiku": {
+			costUSD: 0.015,
 			inputTokens: 10,
 			outputTokens: 5,
 			cacheReadInputTokens: 2,
