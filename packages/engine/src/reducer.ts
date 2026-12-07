@@ -54,6 +54,10 @@ export class InvalidEventError extends Error {
 }
 
 const terminalRun: readonly RunStatus[] = ["succeeded", "failed", "rejected", "cancelled"];
+
+/** A run in a terminal status never changes again. The `archived_at` check in the DB repeats this list. */
+export const isTerminalRun = (status: string): boolean =>
+	(terminalRun as readonly string[]).includes(status);
 const activeStep: readonly StepStatus[] = ["pending", "queued", "running", "waiting_approval"];
 
 const ignore = (reason: string): Decision => ({ kind: "ignore", reason });

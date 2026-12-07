@@ -37,6 +37,7 @@ export async function loadRuns(
 		error: run.error,
 		createdAt: run.createdAt.toISOString(),
 		finishedAt: iso(run.finishedAt),
+		archivedAt: iso(run.archivedAt),
 	}));
 }
 

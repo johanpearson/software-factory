@@ -145,6 +145,9 @@ export const workflowRun = pgTable(
 		currentStepKey: text("current_step_key"),
 		context: jsonb("context").notNull().default({}),
 		error: text("error"),
+		// Set when the operator tidies a finished run away. Runs cannot be deleted (run_event and
+		// audit_event are append-only), so lists hide archived runs instead.
+		archivedAt: ts("archived_at"),
 		createdAt: createdAt(),
 		updatedAt: ts("updated_at").notNull().defaultNow(),
 		startedAt: ts("started_at"),
@@ -152,6 +155,10 @@ export const workflowRun = pgTable(
 	},
 	(t) => [
 		check("workflow_run_status_ck", oneOf("status", runStatuses)),
+		check(
+			"workflow_run_archived_ck",
+			sql`${t.archivedAt} is null or ${t.status} in ('succeeded', 'failed', 'rejected', 'cancelled')`,
+		),
 		index("workflow_run_status_idx").on(t.status),
 	],
 );

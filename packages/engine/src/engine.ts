@@ -79,6 +79,7 @@ import {
 	type Decision,
 	decide,
 	type EngineEvent,
+	isTerminalRun,
 	type RunState,
 	type RunStatus,
 	type StepStatus,
@@ -147,6 +148,11 @@ export class NotFoundError extends Error {
 /** The idea is not in a state that allows the action. */
 export class IdeaStateError extends Error {
 	override name = "IdeaStateError";
+}
+
+/** The run is in a state that does not allow the command, such as archiving a running run. */
+export class RunStateError extends Error {
+	override name = "RunStateError";
 }
 
 /** The caller no longer holds the lease: it expired, ended, or belongs to another worker. */
@@ -499,13 +505,44 @@ export class WorkflowEngine {
 		};
 	}
 
-	async listRuns(filter: { status?: string; limit?: number } = {}): Promise<RunSummary[]> {
+	async listRuns(
+		filter: { status?: string; archived?: "hide" | "show"; limit?: number } = {},
+	): Promise<RunSummary[]> {
+		const conditions = [
+			filter.status ? eq(workflowRun.status, filter.status) : undefined,
+			filter.archived === "show" ? undefined : isNull(workflowRun.archivedAt),
+		];
 		return this.#read((db) =>
-			loadRuns(db, {
-				where: filter.status ? eq(workflowRun.status, filter.status) : undefined,
-				limit: filter.limit ?? 50,
-			}),
+			loadRuns(db, { where: and(...conditions), limit: filter.limit ?? 50 }),
 		);
+	}
+
+	/**
+	 * Hides a finished run from the run list and the overview. The run, its events and its usage
+	 * stay: `run_event` and `audit_event` are append-only, so a run cannot be deleted.
+	 */
+	async archiveRun(runId: string, actor: Actor): Promise<CommandResult> {
+		requireOperator(actor, "archive runs");
+		return this.#transaction(async ({ db }) => {
+			const [run] = await db
+				.select({ status: workflowRun.status, archivedAt: workflowRun.archivedAt })
+				.from(workflowRun)
+				.where(eq(workflowRun.id, runId))
+				.for("update");
+			if (!run) throw new NotFoundError(`no run ${runId}`);
+			if (!isTerminalRun(run.status)) {
+				throw new RunStateError(`run is ${run.status}; only a finished run can be archived`);
+			}
+			if (run.archivedAt) return { applied: false, reason: "run is already archived" };
+			await db
+				.update(workflowRun)
+				.set({ archivedAt: this.#now() })
+				.where(eq(workflowRun.id, runId));
+			await audit(db, actor, "workflow_run.archived", "workflow_run", runId, {
+				status: run.status,
+			});
+			return { applied: true };
+		});
 	}
 
 	async getUsageSummary(range: { from?: string; to?: string } = {}): Promise<UsageSummary> {

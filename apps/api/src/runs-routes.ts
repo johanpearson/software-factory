@@ -5,7 +5,7 @@ import { z } from "zod";
 import { UnauthenticatedError } from "./auth/index.ts";
 
 export interface RunsDeps {
-	engine: Pick<WorkflowEngine, "listRuns" | "getRun" | "startRun">;
+	engine: Pick<WorkflowEngine, "listRuns" | "getRun" | "startRun" | "archiveRun">;
 }
 
 const IdParams = z.object({ id: z.uuid() });
@@ -28,5 +28,11 @@ export function registerRunRoutes(app: FastifyInstance, deps: RunsDeps): void {
 			throw new ForbiddenError("only the operator starts runs");
 		const body = StartRunRequest.parse(request.body);
 		return reply.code(201).send(await engine.startRun(body, request.auth.actor));
+	});
+
+	// The engine refuses non-operators, a run that is not finished, and writes the audit event.
+	app.post("/runs/:id/archive", async (request) => {
+		if (!request.auth) throw new UnauthenticatedError();
+		return engine.archiveRun(IdParams.parse(request.params).id, request.auth.actor);
 	});
 }

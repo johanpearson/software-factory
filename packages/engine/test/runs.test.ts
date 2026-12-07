@@ -1,7 +1,7 @@
 import { RunDetail, RunSummary } from "@factory/contracts";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { NotFoundError, type WorkflowEngine } from "../src/index.ts";
+import { ForbiddenError, NotFoundError, RunStateError, type WorkflowEngine } from "../src/index.ts";
 import {
 	currentStep,
 	draftReviewDefinition,
@@ -9,6 +9,7 @@ import {
 	ownerClient,
 	startEngine,
 	uniqueKey,
+	worker,
 } from "./helpers.ts";
 
 let engine: WorkflowEngine;
@@ -85,5 +86,82 @@ describe("run read models", () => {
 		await expect(engine.getRun("00000000-0000-4000-8000-000000000000")).rejects.toBeInstanceOf(
 			NotFoundError,
 		);
+	});
+});
+
+describe("archiving runs (#56)", () => {
+	async function finishedRun(): Promise<string> {
+		const key = uniqueKey("archive");
+		await engine.registerDefinition(draftReviewDefinition(key), operator);
+		const { runId } = await engine.startRun({ definitionKey: key }, operator);
+		await engine.cancelRun(runId, "test", operator);
+		await owner.query("update workflow_run set status = 'cancelled' where id = $1", [runId]);
+		return runId;
+	}
+
+	it("hides an archived run from the list, shows it on request, and audits it once", async () => {
+		const runId = await finishedRun();
+		expect(await engine.archiveRun(runId, operator)).toEqual({ applied: true });
+
+		const hidden = await engine.listRuns({ limit: 200 });
+		expect(hidden.find((r) => r.id === runId)).toBeUndefined();
+		const shown = await engine.listRuns({ archived: "show", limit: 200 });
+		expect(shown.find((r) => r.id === runId)?.archivedAt).toEqual(expect.any(String));
+		// The detail page still opens for an archived run, so a link to it keeps working.
+		expect(RunDetail.parse(await engine.getRun(runId)).run.archivedAt).not.toBeNull();
+
+		const again = await engine.archiveRun(runId, operator);
+		expect(again).toMatchObject({ applied: false });
+		const audit = await owner.query(
+			"select actor_id, data from audit_event where action = 'workflow_run.archived' and subject_id = $1",
+			[runId],
+		);
+		expect(audit.rows).toEqual([{ actor_id: "operator", data: { status: "cancelled" } }]);
+	});
+
+	it("refuses to archive a run that has not finished", async () => {
+		const key = uniqueKey("archive-active");
+		await engine.registerDefinition(draftReviewDefinition(key), operator);
+		const { runId } = await engine.startRun({ definitionKey: key }, operator);
+		await expect(engine.archiveRun(runId, operator)).rejects.toBeInstanceOf(RunStateError);
+		const row = await owner.query("select archived_at from workflow_run where id = $1", [runId]);
+		expect(row.rows[0].archived_at).toBeNull();
+	});
+
+	it("refuses a worker and an unknown run", async () => {
+		const runId = await finishedRun();
+		await expect(engine.archiveRun(runId, worker)).rejects.toBeInstanceOf(ForbiddenError);
+		await expect(
+			engine.archiveRun("00000000-0000-4000-8000-000000000000", operator),
+		).rejects.toBeInstanceOf(NotFoundError);
+	});
+
+	it("keeps an archived failure out of the overview's recent failures", async () => {
+		const runId = await finishedRun();
+		await owner.query("update workflow_run set status = 'failed' where id = $1", [runId]);
+		const failures = async () => (await engine.getOverview()).recentFailures.map((r) => r.id);
+		expect(await failures()).toContain(runId);
+		await engine.archiveRun(runId, operator);
+		expect(await failures()).not.toContain(runId);
+	});
+
+	it("ignores later events, so an archived run never goes back to an active status", async () => {
+		const runId = await finishedRun();
+		await engine.archiveRun(runId, operator);
+		expect(await engine.cancelRun(runId, "late", operator)).toMatchObject({ applied: false });
+		const row = await owner.query("select status, archived_at from workflow_run where id = $1", [
+			runId,
+		]);
+		expect(row.rows[0]).toMatchObject({ status: "cancelled" });
+		expect(row.rows[0].archived_at).not.toBeNull();
+	});
+
+	it("is enforced by the database: an unfinished run cannot carry archived_at", async () => {
+		const key = uniqueKey("archive-ck");
+		await engine.registerDefinition(draftReviewDefinition(key), operator);
+		const { runId } = await engine.startRun({ definitionKey: key }, operator);
+		await expect(
+			owner.query("update workflow_run set archived_at = now() where id = $1", [runId]),
+		).rejects.toThrow(/workflow_run_archived_ck/);
 	});
 });

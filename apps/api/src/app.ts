@@ -7,6 +7,7 @@ import {
 	InvalidEventError,
 	LeaseLostError,
 	NotFoundError,
+	RunStateError,
 } from "@factory/engine";
 import { createLogger, type Logger, Redactor } from "@factory/secrets";
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from "fastify";
@@ -83,7 +84,8 @@ export function buildApp(
 		if (
 			error instanceof ArtefactVerificationError ||
 			error instanceof InvalidEventError ||
-			error instanceof IdeaStateError
+			error instanceof IdeaStateError ||
+			error instanceof RunStateError
 		) {
 			return reply.code(409).send({ error: "conflict", message: error.message });
 		}
