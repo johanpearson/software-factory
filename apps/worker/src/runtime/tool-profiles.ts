@@ -11,6 +11,11 @@ export interface ProfileContext {
 	/** Absolute path of the job's worktree, which is also the session's cwd. */
 	cwd: string;
 	runId: string;
+	/**
+	 * The files the step declares in `produces`, relative to `cwd`. Document roles may write
+	 * exactly these without an approval (#90); a write anywhere else still goes to the inbox.
+	 */
+	declaredPaths: readonly string[];
 }
 
 export interface ToolProfile {
@@ -33,18 +38,21 @@ export const TOOL_PROFILES: Readonly<Record<ToolProfileName, ToolProfile>> = {
 		name: "research",
 		tools: [...READ_ONLY, "WebSearch", "WebFetch", "Write"],
 		allowedDomains: [],
-		allow: ({ cwd, runId }) => [
+		allow: ({ cwd, declaredPaths }) => [
 			...READ_ONLY,
 			"WebSearch",
 			"WebFetch",
-			editRule(`${cwd}/artefacts/${runId}/**`),
+			...declaredPaths.map((p) => editRule(`${cwd}/${p}`)),
 		],
 	},
 	author: {
 		name: "author",
 		tools: [...READ_ONLY, "Write", "Edit"],
 		allowedDomains: [],
-		allow: ({ cwd }) => [...READ_ONLY, editRule(`${cwd}/docs/**`)],
+		allow: ({ cwd, declaredPaths }) => [
+			...READ_ONLY,
+			...declaredPaths.map((p) => editRule(`${cwd}/${p}`)),
+		],
 	},
 	develop: {
 		name: "develop",

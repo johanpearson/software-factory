@@ -69,7 +69,7 @@ const agentThenApproval = {
 // Checks the worker's commit and push (#51). `product_manager` has no Bash, so the only way the
 // file reaches git is the worker committing it. Needs FACTORY_INCUBATOR_REPO and
 // FACTORY_WORKER_GITHUB_TOKEN in the worker's env file, and FACTORY_REPO_DIR set to a clone of
-// the incubator. It writes under docs/, the only place the author profile pre-approves.
+// the incubator. The author profile pre-approves exactly the paths the step declares in `produces`.
 const artefactThenApproval = {
 	key: "demo.artefact",
 	version: 3,
