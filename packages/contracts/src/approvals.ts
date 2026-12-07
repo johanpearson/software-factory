@@ -69,6 +69,8 @@ export const ApprovalView = z.object({
 	// The final message of the step that produced the artefacts, so the card shows the agent's
 	// own account next to the files. Untrusted text: render it as text.
 	agentMessage: z.string().nullable(),
+	// The pull request the worker opened for the run branch, so the diff can be read on GitHub.
+	pullRequestUrl: z.url().nullable(),
 });
 export type ApprovalView = z.infer<typeof ApprovalView>;
 

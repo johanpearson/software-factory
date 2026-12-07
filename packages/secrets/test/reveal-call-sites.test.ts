@@ -16,6 +16,7 @@ const ALLOWED = [
 	"apps/worker/src/github-token-check.ts", // Bearer header for the startup check, api.github.com only
 	"apps/worker/src/main.ts", // bearer token for the API client
 	"apps/worker/src/runtime/publish-artefacts.ts", // Basic auth header for `git push`, in the git child only
+	"apps/worker/src/runtime/pull-request.ts", // Bearer header for the pull request calls, api.github.com only
 	"packages/db/src/migrate-cli.ts", // owner connection string and app role password
 ];
 

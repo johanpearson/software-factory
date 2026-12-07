@@ -84,6 +84,13 @@ function ApprovalCard({ approval, onDecided }: { approval: ApprovalView; onDecid
 					<blockquote>{approval.agentMessage}</blockquote>
 				</>
 			)}
+			{approval.pullRequestUrl && (
+				<p>
+					<a href={approval.pullRequestUrl} target="_blank" rel="noreferrer noopener">
+						Review the diff in the pull request
+					</a>
+				</p>
+			)}
 			<h4>Artefacts</h4>
 			{approval.artefacts.length === 0 ? (
 				<ArtefactList artefacts={[]} />

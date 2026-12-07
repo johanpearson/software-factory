@@ -5,6 +5,7 @@ import type { ArtefactRef, ProducedArtefact } from "@factory/contracts";
 import { reveal, type Secret } from "@factory/secrets";
 import { z } from "zod";
 import { foundArtefacts } from "./produces.ts";
+import type { PullRequestOpener } from "./pull-request.ts";
 import { runBranch } from "./worktree.ts";
 
 const exec = promisify(execFile);
@@ -32,6 +33,10 @@ export interface PublishResult {
 	artefacts: ArtefactRef[];
 	/** Changes in the worktree that the step did not declare. They stay uncommitted. */
 	leftOut: string[];
+	/** The open pull request for the run branch, when one could be opened. */
+	pullRequestUrl?: string;
+	/** Why there is none. The step still succeeds: the document is pushed and recorded. */
+	pullRequestError?: string;
 }
 
 export interface ArtefactPublisher {
@@ -45,6 +50,8 @@ export interface GitPublisherOptions {
 	token: Secret;
 	/** Scrubs text before it goes into an error. The resolver's redactor, in production. */
 	redact: (text: string) => string;
+	/** Opens the pull request after a push. Without it the branch is pushed and nothing more. */
+	openPullRequest?: PullRequestOpener;
 	/** For tests: where to push instead of GitHub. */
 	remoteUrl?: (repo: string) => string;
 }
@@ -104,7 +111,23 @@ export function createGitPublisher(options: GitPublisherOptions): ArtefactPublis
 			await git(["push", "--porcelain", url, `${commitSha}:refs/heads/${branch}`], {
 				token: options.token,
 			});
-			return { artefacts, leftOut };
+
+			const result: PublishResult = { artefacts, leftOut };
+			if (options.openPullRequest) {
+				const types = [...new Set(found.map((f) => f.type))].join(", ");
+				try {
+					result.pullRequestUrl = await options.openPullRequest({
+						branch,
+						title: `Run ${input.runId.slice(0, 8)}: ${types}`,
+						body: `Opened by the software factory for run ${input.runId}, step ${input.stepKey}. Read the document on the approval card in the dashboard; this pull request is for the diff.`,
+					});
+				} catch (err) {
+					result.pullRequestError = options.redact(
+						err instanceof Error ? err.message : String(err),
+					);
+				}
+			}
+			return result;
 		},
 	};
 }

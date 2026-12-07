@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createSecretResolver, envSource, Redactor } from "@factory/secrets";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { contentHashOf, createGitPublisher } from "./publish-artefacts.ts";
+import type { PullRequestOpener } from "./pull-request.ts";
 import { ensureWorktree } from "./worktree.ts";
 
 const git = (cwd: string, ...args: string[]) =>
@@ -19,7 +20,7 @@ let remote: string;
 let repo: string;
 let worktree: { path: string; branch: string };
 
-async function publisher() {
+async function publisher(openPullRequest?: PullRequestOpener) {
 	const redactor = new Redactor();
 	const token = await createSecretResolver({
 		sources: [envSource({ GITHUB_TOKEN: TOKEN })],
@@ -30,6 +31,7 @@ async function publisher() {
 		token,
 		redact: (t) => redactor.redact(t),
 		remoteUrl: () => remote,
+		openPullRequest,
 	});
 }
 
@@ -65,7 +67,66 @@ beforeEach(async () => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-describe("createGitPublisher", () => {
+// These run real git, which takes 5 to 10 seconds a test on a loaded machine; the default 5 s
+// timeout made a different one fail on each run.
+const GIT_TEST_TIMEOUT = 30_000;
+
+describe("pull request after the push (#87)", { timeout: GIT_TEST_TIMEOUT }, () => {
+	it("opens one for the run branch once the push has succeeded and returns its URL", async () => {
+		const seen: { branch: string; title: string; remoteHadBranch: boolean }[] = [];
+		const opener: PullRequestOpener = async (pr) => {
+			// By now the branch is on the remote, so GitHub could see it.
+			let remoteHadBranch = true;
+			try {
+				git(remote, "rev-parse", pr.branch);
+			} catch {
+				remoteHadBranch = false;
+			}
+			seen.push({ branch: pr.branch, title: pr.title, remoteHadBranch });
+			return "https://github.com/owner/incubator/pull/9";
+		};
+		const result = await (await publisher(opener)).publish(input());
+		expect(result.pullRequestUrl).toBe("https://github.com/owner/incubator/pull/9");
+		expect(seen).toEqual([
+			{
+				branch: worktree.branch,
+				title: `Run ${runId.slice(0, 8)}: opportunity_assessment`,
+				remoteHadBranch: true,
+			},
+		]);
+	});
+
+	// The document is pushed and recorded; the pull request is a convenience for the reader.
+	it("keeps the artefacts and reports the reason when the pull request cannot be opened", async () => {
+		const opener: PullRequestOpener = async () => {
+			throw new Error(`GitHub answered 403 ${TOKEN}`);
+		};
+		const result = await (await publisher(opener)).publish(input());
+		expect(result.artefacts).toHaveLength(1);
+		expect(result.pullRequestUrl).toBeUndefined();
+		expect(result.pullRequestError).toMatch(/403/);
+		expect(result.pullRequestError).not.toContain(TOKEN);
+	});
+
+	it("opens nothing when the push fails", async () => {
+		let opened = false;
+		const p = await publisher(async () => {
+			opened = true;
+			return "https://github.com/owner/incubator/pull/1";
+		});
+		rmSync(remote, { recursive: true, force: true });
+		await expect(p.publish(input())).rejects.toThrow(/git push failed/);
+		expect(opened).toBe(false);
+	});
+
+	it("is optional: without an opener the result has no pull request", async () => {
+		const result = await (await publisher()).publish(input());
+		expect(result.pullRequestUrl).toBeUndefined();
+		expect(result.pullRequestError).toBeUndefined();
+	});
+});
+
+describe("createGitPublisher", { timeout: GIT_TEST_TIMEOUT }, () => {
 	it("commits a declared file as the factory, pushes the run branch and returns the reference", async () => {
 		const { artefacts, leftOut } = await (await publisher()).publish(input());
 

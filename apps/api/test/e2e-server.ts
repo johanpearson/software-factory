@@ -27,6 +27,7 @@ appUrl.password = "e2e-app-role-password";
 const ASSESSMENT = Buffer.from(
 	"---\nverdict: pursue\nscore: 72\n---\n\n# E2E assessment\n\nThe case for it.\n\n<script>document.title = 'pwned'</script>\n",
 );
+const PULL_REQUEST_URL = "https://github.com/e2e/incubator/pull/1";
 const assessment = {
 	type: "opportunity_assessment",
 	repo: "e2e/incubator",
@@ -103,30 +104,63 @@ const { workerId } = await engine.enrolWorker({
 	name: "e2e-worker",
 	capabilities: { runtimeProfiles: [], tools: [] },
 });
-for (let leased = null; !leased; ) {
-	const job = await engine.leaseJob(workerId);
-	if (job?.runId === pausedRunId) leased = job;
-	else await new Promise((r) => setTimeout(r, 250));
-	if (leased) {
-		await engine.finishJob(leased.stepRunId, workerId, {
-			status: "paused",
-			reason: "Subscription usage limit reached",
-			resumeAt: new Date(Date.now() + 3600_000).toISOString(),
-		});
+/** Plays a worker: leases jobs until the one for this run turns up, then reports its result. */
+async function workAs(runId: string, result: Parameters<typeof engine.finishJob>[2]) {
+	for (;;) {
+		const job = await engine.leaseJob(workerId);
+		if (job?.runId === runId) {
+			await engine.finishJob(job.stepRunId, workerId, result);
+			return;
+		}
+		await new Promise((r) => setTimeout(r, 250));
 	}
 }
 
-await engine.createApproval(
+await workAs(pausedRunId, {
+	status: "paused",
+	reason: "Subscription usage limit reached",
+	resumeAt: new Date(Date.now() + 3600_000).toISOString(),
+});
+
+// The Stage 1 shape: a step produces the assessment, the worker pushes it and opens a pull request,
+// and the gate is bound to it. This is how the card gets the agent's message and the PR link.
+await engine.registerDefinition(
 	{
-		kind: "stage_gate",
-		risk: "low",
-		requestedAction: "Accept the e2e opportunity",
-		reason: "Seeded for the smoke test",
-		riskNotes: [],
-		artefacts: [assessment],
+		key: "e2e.assess",
+		version: 1,
+		start: "assess",
+		steps: {
+			assess: {
+				type: "agent_task",
+				role: "product_researcher",
+				instructions: "Assess it.",
+				produces: [{ type: assessment.type, path: assessment.path }],
+				next: [{ to: "acceptance" }],
+			},
+			acceptance: {
+				type: "approval",
+				kind: "stage_gate",
+				risk: "low",
+				requestedAction: "Accept the e2e opportunity",
+				reason: "Seeded for the smoke test",
+				bind: "assess",
+				next: [
+					{ when: { outcome: "approved" }, to: "$succeed" },
+					{ when: { outcome: "changes_requested" }, to: "assess" },
+					{ when: { outcome: "rejected" }, to: "$fail" },
+				],
+			},
+		},
 	},
 	operator,
 );
+const { runId: assessRunId } = await engine.startRun({ definitionKey: "e2e.assess" }, operator);
+await workAs(assessRunId, {
+	status: "completed",
+	outcome: "done",
+	output: { result: "Pursue: the gap is real.", pullRequestUrl: PULL_REQUEST_URL },
+	artefacts: [assessment],
+});
 
 const app = buildApp({
 	engine,

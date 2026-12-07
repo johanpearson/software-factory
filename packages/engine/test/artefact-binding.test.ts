@@ -307,6 +307,36 @@ describe("what the approval view shows the operator (#53)", () => {
 		expect(view.agentMessage).toBe("Wrote the assessment.");
 	});
 
+	it("carries the pull request the worker opened (#87)", async () => {
+		const { runId, job } = await startRun("draft");
+		await engine.finishJob(job.stepRunId, workerId, {
+			status: "completed",
+			outcome: "done",
+			output: { result: "Done.", pullRequestUrl: "https://github.com/me/incubator/pull/12" },
+			artefacts: [ref("ideas/f/assessment.md", "f")],
+		});
+		expect((await approvalOf(runId)).view.pullRequestUrl).toBe(
+			"https://github.com/me/incubator/pull/12",
+		);
+	});
+
+	// The card renders this as a link, so only a GitHub pull request URL may reach it.
+	it.each([
+		"javascript:alert(1)",
+		"https://evil.example/me/incubator/pull/12",
+		"https://github.com.evil.example/me/incubator/pull/12",
+		"https://github.com/me/incubator/issues/12",
+	])("ignores %s as a pull request URL", async (url) => {
+		const { runId, job } = await startRun("draft");
+		await engine.finishJob(job.stepRunId, workerId, {
+			status: "completed",
+			outcome: "done",
+			output: { result: "Done.", pullRequestUrl: url },
+			artefacts: [ref("ideas/g/assessment.md", "e")],
+		});
+		expect((await approvalOf(runId)).view.pullRequestUrl).toBeNull();
+	});
+
 	it("has no agent message when nothing is bound", async () => {
 		const created = await engine.createApproval(
 			{

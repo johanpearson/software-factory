@@ -229,6 +229,48 @@ describe("runJob", () => {
 			rmSync(dir, { recursive: true, force: true });
 		});
 
+		it("reports the pull request next to the agent's message, so the approval can show it (#87)", async () => {
+			const dir = mkdtempSync(join(tmpdir(), "job-"));
+			writeFileSync(join(dir, "assessment.md"), "# Assessment");
+			const h = harness([init(authorTools), result()]);
+			inDir(h, dir);
+			h.deps.publisher = {
+				publish: async () => ({
+					artefacts: [ref],
+					leftOut: [],
+					pullRequestUrl: "https://github.com/me/incubator/pull/4",
+				}),
+			};
+			await runJob(lease({ produces }), h.deps);
+			expect(h.completed[0]).toMatchObject({
+				status: "completed",
+				output: { result: "all done", pullRequestUrl: "https://github.com/me/incubator/pull/4" },
+			});
+			rmSync(dir, { recursive: true, force: true });
+		});
+
+		it("still completes, without a link, when the pull request could not be opened", async () => {
+			const dir = mkdtempSync(join(tmpdir(), "job-"));
+			writeFileSync(join(dir, "assessment.md"), "# Assessment");
+			const h = harness([init(authorTools), result()]);
+			inDir(h, dir);
+			h.deps.publisher = {
+				publish: async () => ({
+					artefacts: [ref],
+					leftOut: [],
+					pullRequestError: "GitHub answered 403",
+				}),
+			};
+			await runJob(lease({ produces }), h.deps);
+			expect(h.completed[0]).toEqual({
+				status: "completed",
+				outcome: "done",
+				output: { result: "all done" },
+				artefacts: [ref],
+			});
+			rmSync(dir, { recursive: true, force: true });
+		});
+
 		it("fails without a retry when the worker has no publisher", async () => {
 			const dir = mkdtempSync(join(tmpdir(), "job-"));
 			writeFileSync(join(dir, "assessment.md"), "# Assessment");
