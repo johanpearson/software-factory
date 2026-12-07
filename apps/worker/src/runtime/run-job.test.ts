@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { JobLease, JobResult, WorkerEvent } from "@factory/contracts";
+import { type JobLease, JobResult, type WorkerEvent } from "@factory/contracts";
 import { createLogger, createSecretResolver, envSource, Redactor } from "@factory/secrets";
 import { describe, expect, it } from "vitest";
 import { LeaseLostError, type WorkerApi } from "../api-client.ts";
@@ -325,6 +325,24 @@ describe("runJob", () => {
 			resumeAt: new Date(1_800_000_000_000).toISOString(),
 		});
 	});
+
+	// An absurd reset time must still be a pause: a failure would spend one of the step's retries.
+	it.each([
+		["not a number", Number.NaN],
+		["far in the future", 1e12],
+	])(
+		"still pauses, with a time the API accepts, when the reset time is %s",
+		async (_n, resetsAt) => {
+			const h = harness([
+				init(authorTools),
+				{ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt } },
+				result({ subtype: "error_during_execution", is_error: true, errors: ["limit"] }),
+			]);
+			await runJob(lease(), h.deps);
+			expect(h.completed[0]).toMatchObject({ status: "paused" });
+			expect(JobResult.safeParse(h.completed[0]).success).toBe(true);
+		},
+	);
 
 	it("fails non-retryably when the session has a tool outside its profile", async () => {
 		const h = harness([init([...authorTools, "Agent"]), result()]);

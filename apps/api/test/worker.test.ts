@@ -327,6 +327,42 @@ describe("usage, pause and tool approvals over HTTP", () => {
 		expect(rows.map((r) => r.status)).toEqual(["paused", "queued"]);
 	});
 
+	it("clamps a reset time years away to a week, over HTTP", async () => {
+		const { headers } = await enrol();
+		const runId = await queueRun();
+		const job = await leaseOver(headers, runId);
+		const res = await h.app.inject({
+			method: "POST",
+			url: `/worker/jobs/${job.stepRunId}/complete`,
+			headers,
+			payload: { status: "paused", reason: "Pro limit", resumeAt: "9999-12-31T23:59:59.000Z" },
+		});
+		expect(res.json()).toEqual({ applied: true });
+		const { rows } = await owner.query(
+			`select j.start_after from step_run s join pgboss.job j on j.id = s.id
+			  where s.run_id = $1 and s.attempt = 2`,
+			[runId],
+		);
+		const days = (new Date(rows[0].start_after).getTime() - Date.now()) / 86_400_000;
+		expect(days).toBeGreaterThan(6.9);
+		expect(days).toBeLessThan(7.1);
+	});
+
+	it("refuses a malformed reset time with a 400 and leaves the job leased", async () => {
+		const { headers } = await enrol();
+		const runId = await queueRun();
+		const job = await leaseOver(headers, runId);
+		const res = await h.app.inject({
+			method: "POST",
+			url: `/worker/jobs/${job.stepRunId}/complete`,
+			headers,
+			payload: { status: "paused", reason: "Pro limit", resumeAt: "next Tuesday" },
+		});
+		expect(res.statusCode).toBe(400);
+		const { rows } = await owner.query("select status from step_run where run_id = $1", [runId]);
+		expect(rows).toEqual([{ status: "running" }]);
+	});
+
 	it("lets a worker ask for a tool and read the operator's answer, but not decide it", async () => {
 		const { headers } = await enrol();
 		const job = await leaseOver(headers, await queueRun());

@@ -81,3 +81,18 @@ test("operator signs in, finds the run, approves it with a reason", async () => 
 	await expect(page.getByText("Status: succeeded")).toBeVisible();
 	await expect(page.getByText("approval.decided")).toBeVisible();
 });
+
+test("a run that hit the usage limit shows its paused attempt and the reason", async () => {
+	await page.goto("/#/overview");
+	await expect(page.getByRole("status")).toContainText("Subscription paused until");
+
+	await page.getByRole("link", { name: "Runs" }).click();
+	await page.getByRole("link", { name: "e2e.paused v1" }).click();
+
+	const timeline = page.getByRole("list", { name: "Step timeline" });
+	await expect(timeline).toContainText(
+		"draft (attempt 1): paused — Subscription usage limit reached",
+	);
+	// No retry was spent: the next attempt is the second, and it is waiting for the reset time.
+	await expect(timeline).toContainText("draft (attempt 2): queued");
+});

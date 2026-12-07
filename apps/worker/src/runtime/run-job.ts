@@ -18,6 +18,7 @@ import { ToolPolicyError } from "./init-tools.ts";
 import { foundArtefacts, missingArtefacts } from "./produces.ts";
 import { buildPrompt, pickOutcome } from "./prompt.ts";
 import type { ArtefactPublisher } from "./publish-artefacts.ts";
+import { toResumeAt } from "./resume-at.ts";
 import type { RoleRegistry } from "./role-files.ts";
 import { runSession, type SessionOutcome } from "./run-session.ts";
 import { buildSessionOptions } from "./session-options.ts";
@@ -244,7 +245,7 @@ function toResult(
 			return {
 				status: "paused",
 				reason: "Subscription usage limit reached",
-				resumeAt: outcome.resetsAt?.toISOString(),
+				resumeAt: toResumeAt(outcome.resetsAt),
 			};
 		case "failed":
 			return failed(outcome.error, true);

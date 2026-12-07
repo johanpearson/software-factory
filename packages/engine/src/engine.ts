@@ -1317,6 +1317,9 @@ export class WorkflowEngine {
 	#pauseDelaySeconds(resumeAt: string | undefined): number {
 		if (!resumeAt) return DEFAULT_PAUSE_SECONDS;
 		const seconds = Math.ceil((new Date(resumeAt).getTime() - this.#now().getTime()) / 1000);
+		// The HTTP boundary only accepts ISO times, but this method must hold for any caller:
+		// NaN would pass through min and max unchanged and reach the queue.
+		if (Number.isNaN(seconds)) return DEFAULT_PAUSE_SECONDS;
 		return Math.min(MAX_PAUSE_SECONDS, Math.max(MIN_PAUSE_SECONDS, seconds));
 	}
 
