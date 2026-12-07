@@ -45,6 +45,10 @@ export const ListApprovalsQuery = z.strictObject({
 });
 export type ListApprovalsQuery = z.infer<typeof ListApprovalsQuery>;
 
+/** A recorded artefact. The id is what the content endpoint takes. */
+export const BoundArtefact = ArtefactRef.extend({ id: z.uuid() });
+export type BoundArtefact = z.infer<typeof BoundArtefact>;
+
 export const ApprovalView = z.object({
 	id: z.uuid(),
 	kind: z.enum(approvalKinds),
@@ -61,7 +65,10 @@ export const ApprovalView = z.object({
 	requestedAt: z.iso.datetime(),
 	decidedAt: z.iso.datetime().nullable(),
 	expiresAt: z.iso.datetime().nullable(),
-	artefacts: z.array(ArtefactRef),
+	artefacts: z.array(BoundArtefact),
+	// The final message of the step that produced the artefacts, so the card shows the agent's
+	// own account next to the files. Untrusted text: render it as text.
+	agentMessage: z.string().nullable(),
 });
 export type ApprovalView = z.infer<typeof ApprovalView>;
 

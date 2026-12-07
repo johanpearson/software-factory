@@ -1,7 +1,7 @@
 // Approval persistence helpers. The engine owns the transactions (it must hold the run lock
 // while an approval decision resumes the run), so these take an open `Db` and never start one.
-import type { ApprovalView, ArtefactRef } from "@factory/contracts";
-import { approval, approvalArtefact, artefact, type schema } from "@factory/db";
+import type { ApprovalView, ArtefactRef, BoundArtefact } from "@factory/contracts";
+import { approval, approvalArtefact, artefact, type schema, stepRun } from "@factory/db";
 import { and, desc, eq, type SQL } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 
@@ -32,7 +32,15 @@ export async function bindArtefacts(db: Db, approvalId: string, refs: ArtefactRe
 	for (const ref of refs) {
 		const inserted = await db
 			.insert(artefact)
-			.values(ref)
+			// Named fields, not `ref`: a ref read back from the database carries its row id, and
+			// inserting that would collide with the row it came from.
+			.values({
+				type: ref.type,
+				repo: ref.repo,
+				path: ref.path,
+				commitSha: ref.commitSha,
+				contentHash: ref.contentHash,
+			})
 			.onConflictDoNothing()
 			.returning({ id: artefact.id });
 		let artefactId = inserted[0]?.id;
@@ -103,9 +111,10 @@ export async function artefactsOfStepRun(db: Db, stepRunId: string): Promise<Art
 		.orderBy(artefact.repo, artefact.path);
 }
 
-export async function boundArtefacts(db: Db, approvalId: string): Promise<ArtefactRef[]> {
+export async function boundArtefacts(db: Db, approvalId: string): Promise<BoundArtefact[]> {
 	return db
 		.select({
+			id: artefact.id,
 			type: artefact.type,
 			repo: artefact.repo,
 			path: artefact.path,
@@ -116,6 +125,19 @@ export async function boundArtefacts(db: Db, approvalId: string): Promise<Artefa
 		.innerJoin(artefact, eq(artefact.id, approvalArtefact.artefactId))
 		.where(eq(approvalArtefact.approvalId, approvalId))
 		.orderBy(artefact.repo, artefact.path);
+}
+
+/** The final message of the step run that produced an approval's artefacts, if it left one. */
+async function agentMessageOf(db: Db, approvalId: string): Promise<string | null> {
+	const [row] = await db
+		.select({ output: stepRun.output })
+		.from(approvalArtefact)
+		.innerJoin(artefact, eq(artefact.id, approvalArtefact.artefactId))
+		.innerJoin(stepRun, eq(stepRun.id, artefact.stepRunId))
+		.where(eq(approvalArtefact.approvalId, approvalId))
+		.limit(1);
+	const result = (row?.output as { result?: unknown } | null)?.result;
+	return typeof result === "string" && result !== "" ? result : null;
 }
 
 export async function loadApprovals(db: Db, where?: SQL): Promise<ApprovalView[]> {
@@ -142,6 +164,7 @@ export async function loadApprovals(db: Db, where?: SQL): Promise<ApprovalView[]
 			decidedAt: row.decidedAt?.toISOString() ?? null,
 			expiresAt: row.expiresAt?.toISOString() ?? null,
 			artefacts: await boundArtefacts(db, row.id),
+			agentMessage: await agentMessageOf(db, row.id),
 		})),
 	);
 }

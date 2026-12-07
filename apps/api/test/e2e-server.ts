@@ -6,6 +6,7 @@ import { WorkflowEngine } from "@factory/engine";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import { buildApp } from "../src/app.ts";
 import { createOperatorAuth, hashPassword } from "../src/auth/index.ts";
+import { contentHashOf } from "../src/github-artefacts.ts";
 
 export const E2E_PASSWORD = "e2e fixture passphrase";
 // Also written in apps/web/e2e/login.ts, which must not import API internals.
@@ -19,9 +20,26 @@ const appUrl = new URL(ownerUrl);
 appUrl.username = APP_ROLE;
 appUrl.password = "e2e-app-role-password";
 
+// An approval bound to a document, so the smoke test can check that the operator sees the text
+// before deciding (#53). The text includes raw HTML, which must not reach the page as markup.
+const ASSESSMENT = Buffer.from(
+	"# E2E assessment\n\nVerdict: pursue.\n\n<script>document.title = 'pwned'</script>\n",
+);
+const assessment = {
+	type: "opportunity_assessment",
+	repo: "e2e/incubator",
+	path: "ideas/e2e/opportunity-assessment.md",
+	commitSha: "a".repeat(40),
+	contentHash: contentHashOf(ASSESSMENT),
+};
+
 const engine = new WorkflowEngine({
 	connectionString: appUrl.toString(),
 	pollingIntervalSeconds: 0.5,
+	// The seeded document never changes, so the resolver always reports the bound version.
+	artefactResolver: {
+		current: async () => ({ commitSha: "a".repeat(40), contentHash: contentHashOf(ASSESSMENT) }),
+	},
 });
 await engine.start();
 const handle = createDb(appUrl.toString());
@@ -51,8 +69,21 @@ await engine.registerDefinition(
 );
 await engine.startRun({ definitionKey: "e2e.brief" }, operator);
 
+await engine.createApproval(
+	{
+		kind: "stage_gate",
+		risk: "low",
+		requestedAction: "Accept the e2e opportunity",
+		reason: "Seeded for the smoke test",
+		riskNotes: [],
+		artefacts: [assessment],
+	},
+	operator,
+);
+
 const app = buildApp({
 	engine,
+	artefacts: { read: async () => ASSESSMENT },
 	auth: createOperatorAuth({
 		handle,
 		passwordHash: await hashPassword(E2E_PASSWORD),

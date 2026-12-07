@@ -5,7 +5,7 @@ export type Resource<T> =
 	| { kind: "ok"; data: T }
 	| { kind: "error"; error: unknown };
 
-/** Loads on mount and every `refreshMs`; `reload` refetches now. Keeps old data while refreshing. */
+/** Loads on mount and every `refreshMs` (0 loads once); `reload` refetches now. Keeps old data while refreshing. */
 export function useResource<T>(load: () => Promise<T>, refreshMs = 5000) {
 	const [state, setState] = useState<Resource<T>>({ kind: "loading" });
 	const [tick, setTick] = useState(0);
@@ -20,7 +20,7 @@ export function useResource<T>(load: () => Promise<T>, refreshMs = 5000) {
 				(error: unknown) => !cancelled && setState({ kind: "error", error }),
 			);
 		run();
-		const timer = setInterval(run, refreshMs);
+		const timer = refreshMs > 0 ? setInterval(run, refreshMs) : undefined;
 		return () => {
 			cancelled = true;
 			clearInterval(timer);
