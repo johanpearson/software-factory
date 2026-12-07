@@ -14,3 +14,4 @@ Format: context → decision → consequences. An ADR is never edited after acce
 | [0008](0008-worker-in-wsl2.md) | Execution worker runs in WSL2 | Accepted | 2026-12-02 |
 | [0009](0009-own-workflow-engine-definitions-as-data.md) | Own workflow engine; definitions as data | Accepted | 2026-12-03 |
 | [0010](0010-graduated-autonomy.md) | Graduated autonomy for approvals | Proposed | 2026-12-06 |
+| [0011](0011-code-health-gate.md) | Code health gate: our own score with a ratchet in CI | Proposed | 2026-12-07 |
