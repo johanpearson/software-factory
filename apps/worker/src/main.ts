@@ -2,6 +2,7 @@ import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createLogger, createSecretResolver, envSource, Redactor, reveal } from "@factory/secrets";
 import { ApiError, createWorkerApi } from "./api-client.ts";
 import { Config } from "./config.ts";
+import { checkPushToken } from "./github-token-check.ts";
 import { createGitPublisher } from "./runtime/publish-artefacts.ts";
 import { loadRoles } from "./runtime/role-files.ts";
 import { runJob } from "./runtime/run-job.ts";
@@ -29,6 +30,14 @@ async function main(): Promise<void> {
 	// Without both the repository and the push token, steps that declare artefacts fail clearly
 	// instead of leaving the operator to read the branch by hand.
 	const pushToken = await secrets.find("FACTORY_WORKER_GITHUB_TOKEN");
+	if (config.FACTORY_INCUBATOR_REPO && pushToken) {
+		// A token GitHub will not accept never recovers, so stop now, as for a revoked API token.
+		const check = await checkPushToken({ repo: config.FACTORY_INCUBATOR_REPO, token: pushToken });
+		if (check.ok === false) throw new Error(check.problem);
+		if (check.ok === "unknown") {
+			log.warn({ reason: check.reason }, "could not check the GitHub push token; continuing");
+		}
+	}
 	const publisher =
 		config.FACTORY_INCUBATOR_REPO && pushToken
 			? createGitPublisher({
