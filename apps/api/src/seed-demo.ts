@@ -111,7 +111,8 @@ const artefactThenApproval = {
 const agentSlow = {
 	...agentThenApproval,
 	key: "demo.agent_task_slow",
-	version: 2,
+	// v3: it inherits the steps of demo.agent_task, which changed in v3 (#111).
+	version: 3,
 	steps: {
 		...agentThenApproval.steps,
 		write: {
