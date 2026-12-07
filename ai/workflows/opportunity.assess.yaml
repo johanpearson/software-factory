@@ -2,7 +2,7 @@
 # at the Opportunity acceptance gate. {ideaId} is filled in from the run context when the job
 # starts. The idea itself (title, description, tags) is in that context too.
 key: opportunity.assess
-version: 1
+version: 2
 start: assess
 steps:
   assess:
