@@ -26,7 +26,14 @@ const success = {
 	duration_ms: 1200.4,
 	total_cost_usd: 0.015,
 	usage,
-	modelUsage: { "claude-haiku": {} },
+	modelUsage: {
+		"claude-haiku": {
+			inputTokens: 10,
+			outputTokens: 5,
+			cacheReadInputTokens: 2,
+			cacheCreationInputTokens: 1,
+		},
+	},
 };
 
 function collect() {

@@ -14,7 +14,7 @@ export function usageFromResult(result: SDKResultMessage, role?: string): UsageR
 		provider: "anthropic",
 		runtimeProfile: SUBSCRIPTION_PROFILE,
 		role,
-		model: Object.keys(result.modelUsage)[0],
+		model: dominantModel(result.modelUsage),
 		inputTokens: result.usage.input_tokens ?? 0,
 		outputTokens: result.usage.output_tokens ?? 0,
 		cacheReadTokens: result.usage.cache_read_input_tokens ?? 0,
@@ -24,6 +24,25 @@ export function usageFromResult(result: SDKResultMessage, role?: string): UsageR
 		success,
 		error: success ? undefined : errorText(result),
 	});
+}
+
+/**
+ * A session can use several models: the SDK may route helper work to a small one. Record the
+ * model that handled the most tokens, since that is the one that did the work. Cache tokens count
+ * because a long session is mostly cache reads.
+ */
+export function dominantModel(modelUsage: SDKResultMessage["modelUsage"]): string | undefined {
+	let best: string | undefined;
+	let bestTokens = -1;
+	for (const [model, u] of Object.entries(modelUsage)) {
+		const total =
+			u.inputTokens + u.outputTokens + u.cacheReadInputTokens + u.cacheCreationInputTokens;
+		if (total > bestTokens) {
+			best = model;
+			bestTokens = total;
+		}
+	}
+	return best;
 }
 
 export function errorText(result: SDKResultMessage): string {
