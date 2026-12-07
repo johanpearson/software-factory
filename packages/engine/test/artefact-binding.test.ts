@@ -1,0 +1,293 @@
+// Artefacts a worker reports at completion, and the approval step that binds them (issue #43).
+import type { ArtefactRef, JobLease } from "@factory/contracts";
+import type pg from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type ArtefactResolver, WorkflowEngine } from "../src/index.ts";
+import {
+	appRoleUrl,
+	currentStep,
+	eventTypes,
+	operator,
+	ownerClient,
+	runRow,
+	uniqueKey,
+	waitFor,
+} from "./helpers.ts";
+
+const sha = (c: string) => c.repeat(40);
+const hash = (c: string) => `sha256:${c}`;
+
+// The "git" the resolver reads: tests change a file by editing this map.
+const files = new Map<string, { commitSha: string; contentHash: string }>();
+const resolver: ArtefactResolver = {
+	current: async ({ repo, path }) => files.get(`${repo}:${path}`) ?? null,
+};
+
+let engine: WorkflowEngine;
+let db: pg.Client;
+let workerId: string;
+
+beforeAll(async () => {
+	engine = new WorkflowEngine({
+		connectionString: appRoleUrl(),
+		pollingIntervalSeconds: 0.5,
+		artefactResolver: resolver,
+	});
+	await engine.start();
+	db = await ownerClient();
+	const { code } = await engine.createEnrolmentCode(operator);
+	workerId = (
+		await engine.enrolWorker({
+			code,
+			name: "artefacts",
+			capabilities: { runtimeProfiles: [], tools: [] },
+		})
+	).workerId;
+});
+
+afterAll(async () => {
+	await engine?.stop();
+	await db?.end();
+});
+
+const definition = (key: string, bind?: string) => ({
+	key,
+	version: 1,
+	start: "draft",
+	steps: {
+		draft: {
+			type: "agent_task",
+			role: "product_manager",
+			instructions: "Write the assessment.",
+			produces: [{ type: "assessment", path: "ideas/*/assessment.md" }],
+			retry: { max: 1, backoffSeconds: 1 },
+			next: [{ to: "review" }],
+		},
+		review: {
+			type: "approval",
+			kind: "stage_gate",
+			risk: "medium",
+			requestedAction: "Approve the assessment",
+			reason: "Stage gate",
+			...(bind ? { bind } : {}),
+			next: [
+				{ when: { outcome: "approved" }, to: "$succeed" },
+				{ when: { outcome: "changes_requested" }, to: "draft" },
+				{ when: { outcome: "rejected" }, to: "$fail" },
+			],
+		},
+	},
+});
+
+const ref = (path: string, c: string): ArtefactRef => ({
+	type: "assessment",
+	repo: "me/incubator",
+	path,
+	commitSha: sha(c),
+	contentHash: hash(c),
+});
+
+async function startRun(bind?: string): Promise<{ runId: string; job: JobLease }> {
+	const key = uniqueKey("bind");
+	await engine.registerDefinition(definition(key, bind), operator);
+	const { runId } = await engine.startRun({ definitionKey: key }, operator);
+	const job = await waitFor(async () => {
+		const leased = await engine.leaseJob(workerId);
+		return leased?.runId === runId ? leased : undefined;
+	});
+	return { runId, job };
+}
+
+const finish = (job: JobLease, artefacts: ArtefactRef[]) =>
+	engine.finishJob(job.stepRunId, workerId, { status: "completed", outcome: "done", artefacts });
+
+async function approvalOf(runId: string) {
+	const step = await currentStep(db, runId);
+	const { rows } = await db.query("select id from approval where step_run_id = $1", [step.id]);
+	const id = rows[0]?.id as string;
+	return { id, view: await engine.getApproval(id) };
+}
+
+describe("artefacts reported at completion", () => {
+	it("records them with the run and the step run", async () => {
+		const { runId, job } = await startRun();
+		await finish(job, [ref("ideas/a/assessment.md", "a")]);
+
+		const { rows } = await db.query(
+			"select run_id, step_run_id, type, repo, path, commit_sha, content_hash from artefact where run_id = $1",
+			[runId],
+		);
+		expect(rows).toEqual([
+			{
+				run_id: runId,
+				step_run_id: job.stepRunId,
+				type: "assessment",
+				repo: "me/incubator",
+				path: "ideas/a/assessment.md",
+				commit_sha: sha("a"),
+				content_hash: hash("a"),
+			},
+		]);
+		expect(await eventTypes(db, runId)).toContain("artefacts.recorded");
+		expect((await engine.getRun(runId)).artefacts).toMatchObject([
+			{ path: "ideas/a/assessment.md", commitSha: sha("a") },
+		]);
+	});
+
+	it("fails the step, without a retry, when a declared type is missing", async () => {
+		const { runId, job } = await startRun();
+		await finish(job, []);
+		expect(await runRow(db, runId)).toMatchObject({ status: "failed" });
+		const { rows } = await db.query("select error from step_run where id = $1", [job.stepRunId]);
+		expect(rows[0].error).toMatch(/no artefact reported for assessment/);
+	});
+
+	it("fails the step when the worker reports a type the step did not declare", async () => {
+		const { runId, job } = await startRun();
+		await finish(job, [ref("ideas/a/assessment.md", "a"), { ...ref("x.md", "b"), type: "other" }]);
+		expect(await runRow(db, runId)).toMatchObject({ status: "failed" });
+		const { rows } = await db.query("select count(*)::int as n from artefact where run_id = $1", [
+			runId,
+		]);
+		expect(rows[0].n).toBe(0);
+	});
+
+	it("refuses the same commit with a different content hash", async () => {
+		const first = await startRun();
+		await finish(first.job, [ref("ideas/dup/assessment.md", "d")]);
+		const second = await startRun();
+		await expect(
+			finish(second.job, [{ ...ref("ideas/dup/assessment.md", "d"), contentHash: hash("z") }]),
+		).rejects.toThrow(/different content hash/);
+	});
+});
+
+describe("an approval step with bind", () => {
+	it("binds the exact commit and hash the step reported", async () => {
+		const { runId, job } = await startRun("draft");
+		await finish(job, [ref("ideas/a/assessment.md", "a")]);
+
+		const { view } = await approvalOf(runId);
+		expect(view).toMatchObject({
+			status: "pending",
+			artefacts: [
+				{
+					type: "assessment",
+					repo: "me/incubator",
+					path: "ideas/a/assessment.md",
+					commitSha: sha("a"),
+					contentHash: hash("a"),
+				},
+			],
+		});
+	});
+
+	it("approves when the content is unchanged", async () => {
+		const { runId, job } = await startRun("draft");
+		files.set("me/incubator:ideas/ok/assessment.md", {
+			commitSha: sha("a"),
+			contentHash: hash("a"),
+		});
+		await finish(job, [ref("ideas/ok/assessment.md", "a")]);
+		const { id } = await approvalOf(runId);
+
+		const decided = await engine.decideApproval(
+			id,
+			{ decision: "approved", reason: "ok" },
+			operator,
+		);
+		expect(decided.result).toBe("decided");
+		expect(await runRow(db, runId)).toMatchObject({ status: "succeeded" });
+	});
+
+	it("invalidates the approval when the content changes after the request", async () => {
+		const { runId, job } = await startRun("draft");
+		files.set("me/incubator:ideas/chg/assessment.md", {
+			commitSha: sha("a"),
+			contentHash: hash("a"),
+		});
+		await finish(job, [ref("ideas/chg/assessment.md", "a")]);
+		const { id } = await approvalOf(runId);
+		files.set("me/incubator:ideas/chg/assessment.md", {
+			commitSha: sha("c"),
+			contentHash: hash("c"),
+		});
+
+		const result = await engine.decideApproval(
+			id,
+			{ decision: "approved", reason: "ok" },
+			operator,
+		);
+		if (result.result !== "invalidated") throw new Error(`expected invalidated: ${result.result}`);
+		expect(result.replacement).toMatchObject({
+			status: "pending",
+			artefacts: [{ commitSha: sha("c"), contentHash: hash("c") }],
+		});
+		expect(await runRow(db, runId)).toMatchObject({ status: "waiting_approval" });
+	});
+
+	it("binds the latest visit, not the one the operator sent back", async () => {
+		const { runId, job } = await startRun("draft");
+		await finish(job, [ref("ideas/loop/assessment.md", "a")]);
+		const first = await approvalOf(runId);
+		files.set("me/incubator:ideas/loop/assessment.md", {
+			commitSha: sha("a"),
+			contentHash: hash("a"),
+		});
+		await engine.decideApproval(
+			first.id,
+			{ decision: "changes_requested", reason: "tighten it" },
+			operator,
+		);
+
+		const again = await waitFor(async () => {
+			const leased = await engine.leaseJob(workerId);
+			return leased?.runId === runId ? leased : undefined;
+		});
+		await finish(again, [ref("ideas/loop/assessment.md", "b")]);
+
+		const second = await approvalOf(runId);
+		expect(second.id).not.toBe(first.id);
+		expect(second.view.artefacts).toMatchObject([{ commitSha: sha("b") }]);
+	});
+
+	it("binds a repeated commit on the second visit (the agent changed nothing)", async () => {
+		const { runId, job } = await startRun("draft");
+		await finish(job, [ref("ideas/same/assessment.md", "a")]);
+		const first = await approvalOf(runId);
+		files.set("me/incubator:ideas/same/assessment.md", {
+			commitSha: sha("a"),
+			contentHash: hash("a"),
+		});
+		await engine.decideApproval(
+			first.id,
+			{ decision: "changes_requested", reason: "again" },
+			operator,
+		);
+		const again = await waitFor(async () => {
+			const leased = await engine.leaseJob(workerId);
+			return leased?.runId === runId ? leased : undefined;
+		});
+		await finish(again, [ref("ideas/same/assessment.md", "a")]);
+
+		const second = await approvalOf(runId);
+		expect(second.view.artefacts).toMatchObject([{ commitSha: sha("a") }]);
+	});
+
+	it("leaves an approval without bind unbound, as before", async () => {
+		const { runId, job } = await startRun();
+		await finish(job, [ref("ideas/nb/assessment.md", "a")]);
+		expect((await approvalOf(runId)).view.artefacts).toEqual([]);
+	});
+});
+
+describe("definitions", () => {
+	it("reject a bind that does not name an agent_task with produces", async () => {
+		const key = uniqueKey("badbind");
+		for (const bind of ["review", "nowhere"]) {
+			await expect(engine.registerDefinition(definition(key, bind), operator)).rejects.toThrow(
+				/must be an agent_task step that declares produces/,
+			);
+		}
+	});
+});

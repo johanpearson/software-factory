@@ -28,7 +28,12 @@ import type {
 	WorkflowDefinition,
 	WorkflowDefinitionInput,
 } from "@factory/contracts";
-import { DEFAULT_PAUSE_SECONDS, MAX_PAUSE_SECONDS, MIN_PAUSE_SECONDS } from "@factory/contracts";
+import {
+	AgentTaskStep,
+	DEFAULT_PAUSE_SECONDS,
+	MAX_PAUSE_SECONDS,
+	MIN_PAUSE_SECONDS,
+} from "@factory/contracts";
 import {
 	type actorTypes,
 	approval,
@@ -53,10 +58,12 @@ import { type ConnectionOptions, PgBoss } from "pg-boss";
 import {
 	type ArtefactResolver,
 	ArtefactVerificationError,
+	artefactsOfStepRun,
 	bindArtefacts,
 	boundArtefacts,
 	ForbiddenError,
 	loadApprovals,
+	recordArtefacts,
 } from "./approvals.ts";
 import { hashDefinition, parseDefinition } from "./definition.ts";
 import { loadIdea, loadIdeas, OPPORTUNITY_ASSESS_KEY, toIdeaView } from "./ideas.ts";
@@ -690,6 +697,8 @@ export class WorkflowEngine {
 		makeEvent: (current: CurrentStep) => EngineEvent,
 		/** True only for the approval decision path. */
 		completesApproval: boolean,
+		/** Runs inside the same transaction once the event is known to apply, before it does. */
+		beforeApply?: () => Promise<void>,
 	): Promise<CommandResult> {
 		const [target] = await tx.db
 			.select({ runId: stepRun.runId })
@@ -714,6 +723,7 @@ export class WorkflowEngine {
 		}
 		const decision = decide(state.def, state.run, engineEvent);
 		if (decision.kind === "ignore") return { applied: false, reason: decision.reason };
+		await beforeApply?.();
 		await this.#apply(tx, state.def, target.runId, current, decision, engineEvent.type);
 		if (actor !== SYSTEM) {
 			await audit(tx.db, actor, `step_run.${engineEvent.type}`, "step_run", stepRunId, {
@@ -721,6 +731,29 @@ export class WorkflowEngine {
 			});
 		}
 		return { applied: true };
+	}
+
+	/**
+	 * Binds an approval to what the named step's latest successful attempt committed. Fails the
+	 * transition, and so the step that led here, if there is nothing to bind: an approval that
+	 * claims to cover a document but covers none would be worse than no approval.
+	 */
+	async #bindToStep(db: Db, approvalId: string, runId: string, approvalStep: string, bind: string) {
+		const [source] = await db
+			.select({ id: stepRun.id })
+			.from(stepRun)
+			.where(
+				and(eq(stepRun.runId, runId), eq(stepRun.stepKey, bind), eq(stepRun.status, "succeeded")),
+			)
+			.orderBy(desc(stepRun.attempt))
+			.limit(1);
+		const refs = source ? await artefactsOfStepRun(db, source.id) : [];
+		if (refs.length === 0) {
+			throw new Error(
+				`approval step "${approvalStep}" is bound to "${bind}", which recorded no artefacts`,
+			);
+		}
+		await bindArtefacts(db, approvalId, refs);
 	}
 
 	async #lockRun(db: Db, runId: string): Promise<{ def: WorkflowDefinition; run: RunState }> {
@@ -893,7 +926,9 @@ export class WorkflowEngine {
 					stepRunId: row.id,
 				})
 				.returning({ id: approval.id });
-			await event(db, runId, row.id, "approval.requested", { approvalId: created?.id });
+			if (!created) throw new Error("approval insert returned nothing");
+			if (step.bind) await this.#bindToStep(db, created.id, runId, stepKey, step.bind);
+			await event(db, runId, row.id, "approval.requested", { approvalId: created.id });
 		}
 	}
 
@@ -1139,25 +1174,30 @@ export class WorkflowEngine {
 		const actor: Actor = { type: "worker", id: workerId };
 		return this.#transaction(async (tx) => {
 			const lease = await this.#liveLease(tx.db, stepRunId, workerId);
+			const reported = await this.#checkReportedArtefacts(tx.db, stepRunId, result);
+			const [owner] = await tx.db
+				.select({ runId: stepRun.runId })
+				.from(stepRun)
+				.where(eq(stepRun.id, stepRunId));
 			const applied = await this.#stepEventInTx(
 				tx,
 				stepRunId,
 				actor,
 				(): EngineEvent => {
-					switch (result.status) {
+					switch (reported.status) {
 						case "completed":
 							return {
 								type: "step_completed",
 								stepRunId,
-								outcome: result.outcome,
-								output: result.output,
+								outcome: reported.outcome,
+								output: reported.output,
 							};
 						case "failed":
 							return {
 								type: "step_failed",
 								stepRunId,
-								error: result.error,
-								retryable: result.retryable,
+								error: reported.error,
+								retryable: reported.retryable,
 							};
 						case "cancelled":
 							return { type: "cancel_acknowledged", stepRunId };
@@ -1165,17 +1205,61 @@ export class WorkflowEngine {
 							return {
 								type: "step_paused",
 								stepRunId,
-								reason: result.reason,
-								delaySeconds: this.#pauseDelaySeconds(result.resumeAt),
+								reason: reported.reason,
+								delaySeconds: this.#pauseDelaySeconds(reported.resumeAt),
 							};
 					}
 				},
 				false,
+				async () => {
+					// Before the step closes, so an approval it leads to can bind these.
+					if (reported.status !== "completed" || !owner) return;
+					await recordArtefacts(tx.db, owner.runId, stepRunId, reported.artefacts);
+					if (reported.artefacts.length > 0) {
+						await event(tx.db, owner.runId, stepRunId, "artefacts.recorded", {
+							artefacts: reported.artefacts.map((a) => ({
+								type: a.type,
+								path: a.path,
+								commitSha: a.commitSha,
+							})),
+						});
+					}
+				},
 			);
-			await endLease(tx.db, lease.id, this.#now(), LEASE_END_REASON[result.status]);
+			await endLease(tx.db, lease.id, this.#now(), LEASE_END_REASON[reported.status]);
 			await this.#boss.complete(AGENT_TASK_QUEUE, lease.jobId, null, tx.queue);
 			return applied;
 		});
+	}
+
+	/**
+	 * A worker that says it finished a step that declares `produces` must also say what it
+	 * committed, one artefact type per declaration and no others. Otherwise an approval bound to
+	 * this step would bind nothing. A mismatch fails the step instead of completing it.
+	 */
+	async #checkReportedArtefacts(db: Db, stepRunId: string, result: JobResult): Promise<JobResult> {
+		if (result.status !== "completed") return result;
+		const [row] = await db
+			.select({ input: stepRun.input })
+			.from(stepRun)
+			.where(eq(stepRun.id, stepRunId));
+		const step = AgentTaskStep.safeParse(row?.input);
+		if (!step.success) return result;
+		const declared = new Set(step.data.produces.map((p) => p.type));
+		const reported = new Set(result.artefacts.map((a) => a.type));
+		const missing = [...declared].filter((t) => !reported.has(t));
+		const unexpected = [...reported].filter((t) => !declared.has(t));
+		if (missing.length === 0 && unexpected.length === 0) return result;
+		const problems = [
+			missing.length > 0 ? `no artefact reported for ${missing.join(", ")}` : null,
+			unexpected.length > 0 ? `undeclared artefact types ${unexpected.join(", ")}` : null,
+		].filter(Boolean);
+		// Retrying would repeat the same mismatch, so do not spend an attempt.
+		return {
+			status: "failed",
+			error: `the worker's report does not match the step's produces: ${problems.join("; ")}`,
+			retryable: false,
+		};
 	}
 
 	/** Seconds until a paused step runs again, kept inside sane bounds. */

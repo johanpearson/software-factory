@@ -90,6 +90,11 @@ export const ApprovalStep = z.strictObject({
 	risk: z.enum(["low", "medium", "high"]),
 	requestedAction: z.string().min(1),
 	reason: z.string().min(1),
+	/**
+	 * The `agent_task` step whose committed artefacts this approval is bound to. The engine
+	 * binds what that step's latest successful attempt reported, by exact commit and hash.
+	 */
+	bind: StepKey.optional(),
 	next: z.array(Transition).min(1),
 });
 
@@ -124,6 +129,16 @@ export const WorkflowDefinition = z
 			}
 		}
 		for (const [key, step] of Object.entries(def.steps)) {
+			if (step.type === "approval" && step.bind !== undefined) {
+				const target = def.steps[step.bind];
+				if (target?.type !== "agent_task" || target.produces.length === 0) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["steps", key, "bind"],
+						message: `"${step.bind}" must be an agent_task step that declares produces`,
+					});
+				}
+			}
 			const outcomes = stepOutcomes(step);
 			step.next.forEach((t, i) => {
 				const path = ["steps", key, "next", i];

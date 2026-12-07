@@ -72,7 +72,7 @@ const agentThenApproval = {
 // the incubator. It writes under docs/, the only place the author profile pre-approves.
 const artefactThenApproval = {
 	key: "demo.artefact",
-	version: 2,
+	version: 3,
 	start: "write",
 	steps: {
 		write: {
@@ -91,6 +91,7 @@ const artefactThenApproval = {
 			kind: "stage_gate",
 			risk: "low",
 			requestedAction: "Approve the demo brief",
+			bind: "write",
 			reason:
 				"Seeded by seed:demo artefact. Check that factory/run-<run id> exists in the incubator.",
 			next: [
