@@ -54,14 +54,15 @@ Entities such as `Requirement`, `Feature`, `UserStory` and `ArchitectureDecision
 
 ## 3. Domain model diagram (MVP)
 
+Project (Phase 5) and Budget (Phase 3) are left out until they are built.
+
 ```mermaid
 erDiagram
     IDEA ||--o| PRODUCT : "promoted to"
     IDEA ||--o{ ARTEFACT : "has (e.g. opportunity assessment)"
-    PRODUCT ||--|{ PROJECT : has
     PRODUCT ||--o{ REPOSITORY : owns
-    PROJECT ||--o{ WORKFLOW_RUN : runs
-    PROJECT ||--o{ ARTEFACT : produces
+    PRODUCT ||--o{ WORKFLOW_RUN : runs
+    PRODUCT ||--o{ ARTEFACT : produces
     WORKFLOW_DEFINITION ||--o{ WORKFLOW_RUN : "instantiated as"
     WORKFLOW_RUN ||--|{ STEP_RUN : contains
     WORKFLOW_RUN ||--o{ RUN_EVENT : "logs (append-only)"
@@ -75,7 +76,6 @@ erDiagram
     AGENT_SESSION ||--o{ USAGE_RECORD : records
     AI_PROVIDER ||--|{ AI_MODEL : offers
     RUNTIME_PROFILE }o--|| AI_PROVIDER : "backed by"
-    BUDGET ||--o{ USAGE_RECORD : "counts"
     APPROVAL }o--o{ ARTEFACT : "approves version of"
     CAPABILITY ||--o{ APPROVAL : "trusted via"
     AUDIT_EVENT }o--|| ACTOR : "performed by"
@@ -135,14 +135,6 @@ erDiagram
         decimal billed_cost
         int duration_ms
         bool success
-    }
-    BUDGET {
-        uuid id
-        string scope_type
-        string scope_id
-        string period
-        decimal limit
-        decimal alert_at
     }
 ```
 
