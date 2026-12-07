@@ -60,7 +60,7 @@ describe("runs API", () => {
 						next: [
 							{ when: { outcome: "approved" }, to: "$succeed" },
 							{ when: { outcome: "changes_requested" }, to: "gate" },
-							{ when: { outcome: "rejected" }, to: "$fail" },
+							{ when: { outcome: "rejected" }, to: "$reject" },
 						],
 					},
 				},

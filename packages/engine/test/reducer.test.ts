@@ -26,7 +26,7 @@ const def = parseDefinition({
 			next: [
 				{ when: { outcome: "approved" }, to: "$succeed" },
 				{ when: { outcome: "changes_requested" }, to: "build" },
-				{ to: "$fail" },
+				{ to: "$reject" },
 			],
 		},
 	},
@@ -66,7 +66,10 @@ describe("decide", () => {
 		expect(outcome("changes_requested")).toMatchObject({
 			next: { kind: "enter", stepKey: "build" },
 		});
-		expect(outcome("rejected")).toMatchObject({ next: { kind: "end", status: "failed" } });
+		// A "no" from the operator is a normal outcome, not a failure.
+		expect(outcome("rejected")).toMatchObject({
+			next: { kind: "end", status: "rejected", error: expect.stringContaining("rejected") },
+		});
 	});
 
 	it("refuses outcomes the step does not declare", () => {

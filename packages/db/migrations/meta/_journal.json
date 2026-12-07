@@ -57,6 +57,13 @@
 			"when": 1796644502494,
 			"tag": "0007_artefact_ref",
 			"breakpoints": true
+		},
+		{
+			"idx": 8,
+			"version": "7",
+			"when": 1796648125811,
+			"tag": "0008_run_status_rejected",
+			"breakpoints": true
 		}
 	]
 }

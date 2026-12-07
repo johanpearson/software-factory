@@ -4,11 +4,14 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WorkflowEngine } from "../src/index.ts";
 import {
 	appRoleUrl,
+	currentStep,
+	decideCurrent,
 	draftReviewDefinition,
 	operator,
 	ownerClient,
 	uniqueKey,
 	waitFor,
+	worker,
 } from "./helpers.ts";
 
 let engine: WorkflowEngine;
@@ -149,6 +152,15 @@ describe("overview", () => {
 
 		const { runId } = await startRun("failed");
 		await engine.cancelRun(runId, "not a failure", operator);
+		const failures = (await engine.getOverview()).recentFailures;
+		expect(failures.find((r) => r.id === runId)).toBeUndefined();
+	});
+
+	it("does not list a rejected run as a failure (#111)", async () => {
+		const { runId } = await startRun("rejected");
+		await engine.completeStep((await currentStep(db, runId)).id, { outcome: "done" }, worker);
+		await decideCurrent(engine, db, runId, "rejected");
+		expect((await engine.getRun(runId)).run.status).toBe("rejected");
 		const failures = (await engine.getOverview()).recentFailures;
 		expect(failures.find((r) => r.id === runId)).toBeUndefined();
 	});

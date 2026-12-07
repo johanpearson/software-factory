@@ -70,7 +70,7 @@ await engine.registerDefinition(
 				next: [
 					{ when: { outcome: "approved" }, to: "$succeed" },
 					{ when: { outcome: "changes_requested" }, to: "review" },
-					{ when: { outcome: "rejected" }, to: "$fail" },
+					{ when: { outcome: "rejected" }, to: "$reject" },
 				],
 			},
 		},
@@ -147,7 +147,7 @@ await engine.registerDefinition(
 				next: [
 					{ when: { outcome: "approved" }, to: "$succeed" },
 					{ when: { outcome: "changes_requested" }, to: "assess" },
-					{ when: { outcome: "rejected" }, to: "$fail" },
+					{ when: { outcome: "rejected" }, to: "$reject" },
 				],
 			},
 		},

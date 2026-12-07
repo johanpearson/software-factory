@@ -78,7 +78,7 @@ const definition = (key: string, bind?: string) => ({
 			next: [
 				{ when: { outcome: "approved" }, to: "$succeed" },
 				{ when: { outcome: "changes_requested" }, to: "draft" },
-				{ when: { outcome: "rejected" }, to: "$fail" },
+				{ when: { outcome: "rejected" }, to: "$reject" },
 			],
 		},
 	},
@@ -320,7 +320,7 @@ describe("an approval step with bind", () => {
 						next: [
 							{ when: { outcome: "approved" }, to: "publish" },
 							{ when: { outcome: "changes_requested" }, to: "draft" },
-							{ when: { outcome: "rejected" }, to: "$fail" },
+							{ when: { outcome: "rejected" }, to: "$reject" },
 						],
 					},
 					publish: {

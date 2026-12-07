@@ -34,6 +34,8 @@ export const runStatuses = [
 	"cancelling",
 	"succeeded",
 	"failed",
+	// The operator said no at an approval. A normal outcome, so not a failure.
+	"rejected",
 	"cancelled",
 ] as const;
 

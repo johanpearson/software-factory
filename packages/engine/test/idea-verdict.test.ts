@@ -95,7 +95,7 @@ const definition = (key: string, type: string) => ({
 			next: [
 				{ when: { outcome: "approved" }, to: "$succeed" },
 				{ when: { outcome: "changes_requested" }, to: "assess" },
-				{ when: { outcome: "rejected" }, to: "$fail" },
+				{ when: { outcome: "rejected" }, to: "$reject" },
 			],
 		},
 	},

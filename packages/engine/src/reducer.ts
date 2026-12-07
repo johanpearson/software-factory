@@ -33,7 +33,7 @@ export type EngineEvent =
 
 export type Next =
 	| { kind: "enter"; stepKey: string; delaySeconds: number; retry: boolean }
-	| { kind: "end"; status: "succeeded" | "failed" | "cancelled"; error?: string }
+	| { kind: "end"; status: "succeeded" | "failed" | "rejected" | "cancelled"; error?: string }
 	| { kind: "cancelling" };
 
 export type Decision =
@@ -53,7 +53,7 @@ export class InvalidEventError extends Error {
 	override name = "InvalidEventError";
 }
 
-const terminalRun: readonly RunStatus[] = ["succeeded", "failed", "cancelled"];
+const terminalRun: readonly RunStatus[] = ["succeeded", "failed", "rejected", "cancelled"];
 const activeStep: readonly StepStatus[] = ["pending", "queued", "running", "waiting_approval"];
 
 const ignore = (reason: string): Decision => ({ kind: "ignore", reason });
@@ -110,6 +110,10 @@ export function decide(def: WorkflowDefinition, run: RunState, event: EngineEven
 			if (transition.to === "$fail") {
 				const error = `step "${current.stepKey}" ended the run with outcome "${event.outcome}"`;
 				return { kind: "apply", closeStep, next: { kind: "end", status: "failed", error } };
+			}
+			if (transition.to === "$reject") {
+				const error = `step "${current.stepKey}" ended the run with outcome "${event.outcome}"`;
+				return { kind: "apply", closeStep, next: { kind: "end", status: "rejected", error } };
 			}
 			return {
 				kind: "apply",
