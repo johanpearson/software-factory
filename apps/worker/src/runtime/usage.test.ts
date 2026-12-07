@@ -2,10 +2,11 @@ import type { SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it } from "vitest";
 import { usageFromResult } from "./usage.ts";
 
-const tokens = (inputTokens: number, outputTokens: number) => ({
+const used = (costUSD: number, inputTokens: number, outputTokens: number, cacheRead = 0) => ({
+	costUSD,
 	inputTokens,
 	outputTokens,
-	cacheReadInputTokens: 0,
+	cacheReadInputTokens: cacheRead,
 	cacheCreationInputTokens: 0,
 });
 
@@ -22,28 +23,26 @@ function result(modelUsage: Record<string, unknown>) {
 	} as unknown as SDKResultMessage;
 }
 
+const model = (modelUsage: Record<string, unknown>) => usageFromResult(result(modelUsage)).model;
+
 describe("usageFromResult model", () => {
-	it("records the model that handled the most tokens, not the first key", () => {
-		const report = usageFromResult(
-			result({ "claude-haiku-5-5": tokens(50, 10), "claude-sonnet-5-5": tokens(4000, 900) }),
-		);
-		expect(report.model).toBe("claude-sonnet-5-5");
+	// Numbers from a real research session (#108): the helper listed first and read twice the
+	// tokens, but the role's model did the work and cost more.
+	it("records the model that cost the most, not the first key or the most tokens", () => {
+		expect(
+			model({
+				"claude-haiku-5-5": used(0.0472, 56763, 3071),
+				"claude-sonnet-5-5": used(0.0868, 6, 3958, 28543),
+			}),
+		).toBe("claude-sonnet-5-5");
 	});
 
-	it("counts cache tokens, since a long session mostly reads cache", () => {
-		const report = usageFromResult(
-			result({
-				"claude-haiku-5-5": tokens(500, 100),
-				"claude-sonnet-5-5": { ...tokens(5, 5), cacheReadInputTokens: 20000 },
-			}),
-		);
-		expect(report.model).toBe("claude-sonnet-5-5");
+	it("breaks a cost tie by tokens", () => {
+		expect(model({ a: used(0, 5, 5), b: used(0, 500, 500) })).toBe("b");
 	});
 
 	it("handles a single model and an empty record", () => {
-		expect(usageFromResult(result({ "claude-sonnet-5-5": tokens(1, 1) })).model).toBe(
-			"claude-sonnet-5-5",
-		);
-		expect(usageFromResult(result({})).model).toBeUndefined();
+		expect(model({ "claude-sonnet-5-5": used(0.01, 1, 1) })).toBe("claude-sonnet-5-5");
+		expect(model({})).toBeUndefined();
 	});
 });
