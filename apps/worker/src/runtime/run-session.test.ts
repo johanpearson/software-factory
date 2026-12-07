@@ -11,7 +11,12 @@ async function* stream(...messages: unknown[]) {
 	for (const m of messages) yield msg(m);
 }
 
-const init = (tools: string[]) => ({ type: "system", subtype: "init", tools });
+const init = (tools: string[]) => ({
+	type: "system",
+	subtype: "init",
+	tools,
+	model: "claude-sonnet-5-5",
+});
 const usage = {
 	input_tokens: 10,
 	output_tokens: 5,
@@ -75,7 +80,23 @@ describe("runSession", () => {
 			durationMs: 1200,
 			success: true,
 		});
-		expect(events.map((e) => e.kind)).toEqual(["note", "agent_message", "tool_call", "usage"]);
+		expect(events.map((e) => e.kind)).toEqual([
+			"note",
+			"agent_message",
+			"tool_call",
+			"note",
+			"usage",
+		]);
+		// What the session was started on and what the SDK says it used, side by side (#108).
+		expect(events[3]).toMatchObject({
+			kind: "note",
+			data: {
+				event: "session_models",
+				initModel: "claude-sonnet-5-5",
+				recordedModel: "claude-haiku",
+				modelUsage: { "claude-haiku": { inputTokens: 10 } },
+			},
+		});
 	});
 
 	it("stops with a policy error when init lists a tool outside the profile", async () => {

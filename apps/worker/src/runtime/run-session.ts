@@ -31,11 +31,13 @@ const clip = (text: string) => (text.length > MAX_TEXT ? `${text.slice(0, MAX_TE
 export async function runSession(input: RunSessionInput): Promise<SessionOutcome> {
 	let limitResetsAt: Date | undefined;
 	let limited = false;
+	let initModel: string | undefined;
 
 	for await (const msg of input.stream) {
 		switch (msg.type) {
 			case "system":
 				if (msg.subtype === "init") {
+					initModel = msg.model;
 					const { missing } = assertInitTools(msg.tools, input.profile);
 					input.onInit?.({ tools: msg.tools, missing });
 					await input.emit({ kind: "note", data: { event: "session_init", tools: msg.tools } });
@@ -63,6 +65,17 @@ export async function runSession(input: RunSessionInput): Promise<SessionOutcome
 				break;
 			case "result": {
 				const usage = usageFromResult(msg, input.role);
+				// Kept on the run so "which model really ran" (#108) can be answered from the dashboard's
+				// events, not from a log that rotates away.
+				await input.emit({
+					kind: "note",
+					data: {
+						event: "session_models",
+						initModel: initModel ?? null,
+						recordedModel: usage.model ?? null,
+						modelUsage: msg.modelUsage,
+					},
+				});
 				await input.emit({ kind: "usage", data: usage });
 				if (usage.success)
 					return { kind: "completed", result: msg.subtype === "success" ? msg.result : "", usage };
