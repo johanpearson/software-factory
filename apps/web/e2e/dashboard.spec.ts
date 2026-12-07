@@ -31,7 +31,7 @@ test("operator captures an idea and starts its assessment", async () => {
 	await expect(page.getByText("Status: captured")).toBeVisible();
 	await page.getByRole("button", { name: "Start opportunity assessment" }).click();
 	await page.getByRole("link", { name: "Open the assessment run" }).click();
-	await expect(page.getByRole("heading", { name: "opportunity.assess v1" })).toBeVisible();
+	await expect(page.getByRole("heading", { name: "opportunity.assess v2" })).toBeVisible();
 
 	// The list shows the idea as assessing.
 	await page.getByRole("link", { name: "Ideas" }).click();

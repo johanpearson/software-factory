@@ -12,7 +12,7 @@ import { bootstrap } from "./bootstrap.ts";
 
 const approvalOnly = {
 	key: "demo.approval",
-	version: 1,
+	version: 2,
 	start: "review",
 	steps: {
 		review: {
@@ -36,7 +36,8 @@ const agentThenApproval = {
 	key: "demo.agent_task",
 	// v2: asks for the Write tool and two separate git commands. One compound shell command
 	// is not covered by the profile's pre-approved rules and stops at the approvals inbox.
-	version: 2,
+	// v3: a rejection ends the run as rejected (#111).
+	version: 3,
 	start: "write",
 	steps: {
 		write: {
@@ -72,7 +73,8 @@ const agentThenApproval = {
 // the incubator. The author profile pre-approves exactly the paths the step declares in `produces`.
 const artefactThenApproval = {
 	key: "demo.artefact",
-	version: 3,
+	// v4: a rejection ends the run as rejected (#111).
+	version: 4,
 	start: "write",
 	steps: {
 		write: {
