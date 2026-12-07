@@ -1,0 +1,3 @@
+profile: research
+model: sonnet
+prompt: product_researcher.md

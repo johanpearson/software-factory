@@ -6,6 +6,7 @@ import type { JobLease, JobResult, WorkerEvent } from "@factory/contracts";
 import { createLogger, Redactor } from "@factory/secrets";
 import { describe, expect, it } from "vitest";
 import { LeaseLostError, type WorkerApi } from "../api-client.ts";
+import { RoleRegistry } from "./role-files.ts";
 import { type RunJobDeps, runJob } from "./run-job.ts";
 import { TOOL_PROFILES } from "./tool-profiles.ts";
 
@@ -71,6 +72,11 @@ function harness(messages: unknown[], api: Partial<WorkerApi> = {}) {
 	};
 	const deps: RunJobDeps = {
 		api: fullApi,
+		roles: new RoleRegistry(
+			new Map([
+				["product_manager", { profile: "author", model: "sonnet", prompt: "You are a PM." }],
+			]),
+		),
 		startSession: ({ prompt, options }) => {
 			sessions.push({ prompt, cwd: options.cwd });
 			return (async function* () {

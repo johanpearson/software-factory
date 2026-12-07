@@ -14,7 +14,7 @@ import { EventSink } from "./event-sink.ts";
 import { ToolPolicyError } from "./init-tools.ts";
 import { missingArtefacts } from "./produces.ts";
 import { buildPrompt, pickOutcome } from "./prompt.ts";
-import { setupForRole } from "./roles.ts";
+import type { RoleRegistry } from "./role-files.ts";
 import { runSession, type SessionOutcome } from "./run-session.ts";
 import { buildSessionOptions } from "./session-options.ts";
 import { TOOL_PROFILES } from "./tool-profiles.ts";
@@ -22,6 +22,8 @@ import { ensureWorktree } from "./worktree.ts";
 
 export interface RunJobDeps {
 	api: WorkerApi;
+	/** Loaded from `ai/roles/` at startup. */
+	roles: RoleRegistry;
 	/** The SDK's `query()`, injected so tests need no real session. */
 	startSession(input: { prompt: string; options: Options }): AsyncIterable<SDKMessage>;
 	workerEnv: NodeJS.ProcessEnv;
@@ -118,7 +120,7 @@ async function execute(
 	const parsed = AgentTaskStep.safeParse(lease.step);
 	if (!parsed.success) return failed("the leased step is not a valid agent_task", false);
 	const step = parsed.data;
-	const setup = setupForRole(step.role);
+	const setup = deps.roles.setupFor(step.role);
 	if (!setup) return failed(`no tool profile is defined for role "${step.role}"`, false);
 	const profile = TOOL_PROFILES[setup.profile];
 
@@ -138,6 +140,7 @@ async function execute(
 		workerEnv: deps.workerEnv,
 		otherPaths: others,
 		model: setup.model,
+		rolePrompt: setup.prompt,
 		maxTurns: deps.maxTurns ?? 40,
 		canUseTool: createApprovalGate({
 			api: deps.api,

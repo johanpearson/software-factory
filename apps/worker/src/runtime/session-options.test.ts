@@ -13,6 +13,7 @@ const base = {
 	},
 	otherPaths: ["/home/op/factory/workspaces/run-2", "/home/op/factory/workspaces/run-1"],
 	model: "sonnet",
+	rolePrompt: "You are a test role.",
 	maxTurns: 20,
 	canUseTool: async () => ({ behavior: "deny" as const, message: "no" }),
 };
