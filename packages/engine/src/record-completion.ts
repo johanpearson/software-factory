@@ -1,5 +1,5 @@
 import type { JobResult } from "@factory/contracts";
-import { recordArtefacts } from "./approvals.ts";
+import { recordArtefacts } from "./artefact-binding.ts";
 import type { Tx } from "./context.ts";
 import { event } from "./run-event.ts";
 

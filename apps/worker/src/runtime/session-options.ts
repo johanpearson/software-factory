@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import type { CanUseTool, Options } from "@anthropic-ai/claude-agent-sdk";
-import { buildSessionEnv } from "../subscription-guard.ts";
+import { buildSessionEnv } from "../session-env.ts";
 import { buildReadDenyRules } from "./deny-rules.ts";
 import type { ToolProfile } from "./tool-profiles.ts";
 

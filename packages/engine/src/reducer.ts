@@ -182,6 +182,20 @@ const onDeadlineReached = ({ run, current, step }: StepContext): Decision => {
 	return failOrRetry(current, step, error, true);
 };
 
+/** The live step run an event targets, or the reason it targets none. */
+function liveStepContext(
+	def: WorkflowDefinition,
+	run: RunState,
+	stepRunId: string,
+): StepContext | string {
+	const { current } = run;
+	if (!current || current.id !== stepRunId) return "not the current step run";
+	if (!activeStep.includes(current.status)) return `step run is ${current.status}`;
+	const step = def.steps[current.stepKey];
+	if (!step) throw new Error(`step "${current.stepKey}" missing from its pinned definition`);
+	return { run, current, step };
+}
+
 /**
  * Events about one step run. Anything that does not target the live step is a duplicate or late
  * delivery and must change nothing.
@@ -191,12 +205,8 @@ const forLiveStep =
 		handler: (ctx: StepContext, event: E) => Decision,
 	) =>
 	(def: WorkflowDefinition, run: RunState, event: E): Decision => {
-		const { current } = run;
-		if (!current || current.id !== event.stepRunId) return ignore("not the current step run");
-		if (!activeStep.includes(current.status)) return ignore(`step run is ${current.status}`);
-		const step = def.steps[current.stepKey];
-		if (!step) throw new Error(`step "${current.stepKey}" missing from its pinned definition`);
-		return handler({ run, current, step }, event);
+		const live = liveStepContext(def, run, event.stepRunId);
+		return typeof live === "string" ? ignore(live) : handler(live, event);
 	};
 
 type Handlers = {

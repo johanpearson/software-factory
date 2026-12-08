@@ -2,14 +2,10 @@ import { RunDetail, RunSummary } from "@factory/contracts";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ForbiddenError, NotFoundError, RunStateError, type WorkflowEngine } from "../src/index.ts";
-import {
-	currentStep,
-	operator,
-	ownerClient,
-	startDraftReviewRun,
-	startEngine,
-	worker,
-} from "./helpers.ts";
+import { startDraftReviewRun } from "./draft-review.ts";
+import { operator, startEngine, worker } from "./helpers.ts";
+import { ownerClient } from "./owner-client.ts";
+import { currentStep } from "./step-queries.ts";
 
 let engine: WorkflowEngine;
 let owner: pg.Client;

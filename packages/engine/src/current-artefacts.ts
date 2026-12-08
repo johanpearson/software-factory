@@ -1,6 +1,7 @@
 import type { DecideApprovalRequest } from "@factory/contracts";
 import type { CurrentArtefact } from "./approval-types.ts";
-import { ArtefactVerificationError, boundArtefacts } from "./approvals.ts";
+import { boundArtefacts } from "./artefact-queries.ts";
+import { ArtefactVerificationError } from "./artefact-verification-error.ts";
 import type { EngineContext } from "./context.ts";
 import { read } from "./unit-of-work.ts";
 

@@ -3,7 +3,7 @@
 // caller, and only a run branch can be the head, so this cannot be pointed at anything else.
 import { reveal, type Secret } from "@factory/secrets";
 import { z } from "zod";
-import { runBranchOnly } from "./worktree.ts";
+import { runBranchOnly } from "./run-branch-only.ts";
 
 const GITHUB_API = "https://api.github.com";
 const TIMEOUT_MS = 15_000;

@@ -10,6 +10,26 @@ export type TokenCheck =
 	/** GitHub did not answer. Worth a warning, not a stop. */
 	| { ok: "unknown"; reason: string };
 
+/** The verdict a status code alone gives, or null when the body must be read. */
+function judgeStatus(response: Response, repo: string): TokenCheck | null {
+	const { status } = response;
+	if (status === 401) {
+		return {
+			ok: false,
+			problem:
+				"GitHub rejected FACTORY_WORKER_GITHUB_TOKEN (401). It is expired, revoked or copied wrongly: create a new one and replace it in worker.env",
+		};
+	}
+	if (status === 404 || status === 403) {
+		return {
+			ok: false,
+			problem: `the token cannot see ${repo} (${status}). Limit it to that repository, with Contents and Pull requests read and write`,
+		};
+	}
+	if (!response.ok) return { ok: "unknown", reason: `GitHub answered ${status}` };
+	return null;
+}
+
 /**
  * Asks GitHub once whether the push token can see the incubator and write to it. A wrong token
  * otherwise shows up only when a step finishes, as git's "could not read Username", which does
@@ -34,31 +54,14 @@ export async function checkPushToken(options: {
 	} catch (err) {
 		return { ok: "unknown", reason: err instanceof Error ? err.message : "request failed" };
 	}
-
-	if (response.status === 401) {
-		return {
-			ok: false,
-			problem:
-				"GitHub rejected FACTORY_WORKER_GITHUB_TOKEN (401). It is expired, revoked or copied wrongly: create a new one and replace it in worker.env",
-		};
-	}
-	if (response.status === 404 || response.status === 403) {
-		return {
-			ok: false,
-			problem: `the token cannot see ${options.repo} (${response.status}). Limit it to that repository, with Contents and Pull requests read and write`,
-		};
-	}
-	if (!response.ok) {
-		return { ok: "unknown", reason: `GitHub answered ${response.status}` };
-	}
+	const early = judgeStatus(response, options.repo);
+	if (early) return early;
 	const body = (await response.json().catch(() => null)) as {
 		permissions?: { push?: boolean };
 	} | null;
-	if (body?.permissions?.push !== true) {
-		return {
-			ok: false,
-			problem: `the token can read ${options.repo} but not write to it. Give it Contents: read and write`,
-		};
-	}
-	return { ok: true };
+	if (body?.permissions?.push === true) return { ok: true };
+	return {
+		ok: false,
+		problem: `the token can read ${options.repo} but not write to it. Give it Contents: read and write`,
+	};
 }

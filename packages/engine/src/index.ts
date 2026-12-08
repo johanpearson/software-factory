@@ -1,10 +1,6 @@
-export {
-	type ArtefactReader,
-	type ArtefactResolver,
-	ArtefactVerificationError,
-	contentHashOf,
-	ForbiddenError,
-} from "./approvals.ts";
+export type { ArtefactReader, ArtefactResolver } from "./artefact-hosts.ts";
+export { ArtefactVerificationError } from "./artefact-verification-error.ts";
+export { contentHashOf } from "./content-hash.ts";
 export {
 	type Actor,
 	AGENT_TASK_QUEUE,
@@ -12,7 +8,8 @@ export {
 	type CommandResult,
 	type EngineLogger,
 } from "./context.ts";
-export { hashDefinition, parseDefinition } from "./definition.ts";
+export { parseDefinition } from "./definition.ts";
+export { hashDefinition } from "./definition-hash.ts";
 export type { EngineOptions } from "./engine.ts";
 export { WorkflowEngine } from "./engine.ts";
 export {
@@ -22,6 +19,7 @@ export {
 	NotFoundError,
 	RunStateError,
 } from "./errors.ts";
+export { ForbiddenError } from "./forbidden-error.ts";
 export {
 	type Decision,
 	decide,

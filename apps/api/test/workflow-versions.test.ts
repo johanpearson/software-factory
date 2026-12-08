@@ -2,25 +2,19 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { lockManifest, readManifest, writeManifest } from "../src/workflow-manifest.ts";
 import {
 	compareWithManifest,
 	currentWorkflowHashes,
 	describeProblems,
-	lockManifest,
-	manifestPath,
-	readManifest,
-	writeManifest,
+	manifestProblems,
 } from "../src/workflow-versions.ts";
 import { SHIPPED_AI_DIR } from "./shipped-workflows.ts";
 
 describe("ai/workflows/versions.json", () => {
 	it("records every shipped and demo workflow version at its current hash", () => {
-		const problems = compareWithManifest(
-			readManifest(manifestPath(SHIPPED_AI_DIR)),
-			currentWorkflowHashes(SHIPPED_AI_DIR),
-		);
 		// An empty message means the manifest matches; otherwise it says what to do.
-		expect(describeProblems(problems)).toBe("");
+		expect(manifestProblems(SHIPPED_AI_DIR)).toBe("");
 	});
 });
 

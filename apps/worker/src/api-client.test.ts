@@ -33,7 +33,7 @@ describe("worker API client", () => {
 	it("reports other failures with their status", async () => {
 		const { api } = client(() => json({}, 500));
 		await expect(api.heartbeat("s")).rejects.toMatchObject({ name: "ApiError", status: 500 });
-		expect(new ApiError(1, "x")).toBeInstanceOf(Error);
+		expect(new ApiError({ status: 1, message: "x" })).toBeInstanceOf(Error);
 	});
 
 	it("rejects a response that does not match the contract", async () => {

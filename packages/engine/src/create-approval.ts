@@ -1,7 +1,8 @@
 import type { ApprovalView, CreateApprovalRequest } from "@factory/contracts";
 import { approval } from "@factory/db";
 import { eq } from "drizzle-orm";
-import { bindArtefacts, loadApprovals } from "./approvals.ts";
+import { loadApprovals } from "./approval-loading.ts";
+import { bindArtefacts } from "./artefact-binding.ts";
 import { audit } from "./audit.ts";
 import type { Actor, EngineContext, Tx } from "./context.ts";
 import { event } from "./run-event.ts";

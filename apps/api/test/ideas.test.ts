@@ -36,8 +36,11 @@ const asOperator = { "x-test-actor": "operator" };
 const asWorker = { "x-test-actor": "worker" };
 const missing = "00000000-0000-4000-8000-000000000000";
 
+const postIdea = async (headers: Record<string, string>, payload: object) =>
+	await app.inject({ method: "POST", url: "/ideas", headers, payload });
+
 async function create(payload: object = { title: "Tidy inbox" }) {
-	const res = await app.inject({ method: "POST", url: "/ideas", headers: asOperator, payload });
+	const res = await postIdea(asOperator, payload);
 	expect(res.statusCode, res.body).toBe(201);
 	return IdeaView.parse(res.json());
 }
@@ -78,7 +81,7 @@ describe("ideas API", () => {
 			{ title: "x", tags: [""] },
 			{ title: "x", tags: Array.from({ length: 21 }, (_, i) => `t${i}`) },
 		]) {
-			const res = await app.inject({ method: "POST", url: "/ideas", headers: asOperator, payload });
+			const res = await postIdea(asOperator, payload);
 			expect(res.statusCode, JSON.stringify(payload)).toBe(400);
 		}
 		const bad = await app.inject({ method: "GET", url: "/ideas?status=nope", headers: asOperator });
@@ -88,19 +91,13 @@ describe("ideas API", () => {
 	});
 
 	it("answers 403 to a worker on writes", async () => {
-		const create = await app.inject({
-			method: "POST",
-			url: "/ideas",
-			headers: asWorker,
-			payload: { title: "x" },
-		});
-		expect(create.statusCode).toBe(403);
-		const idea = await app.inject({
-			method: "POST",
-			url: `/ideas/${missing}/assessment`,
-			headers: asWorker,
-		});
-		expect(idea.statusCode).toBe(403);
+		for (const [url, payload] of [
+			["/ideas", { title: "x" }],
+			[`/ideas/${missing}/assessment`, undefined],
+		] as const) {
+			const res = await app.inject({ method: "POST", url, headers: asWorker, payload });
+			expect(res.statusCode, url).toBe(403);
+		}
 	});
 });
 

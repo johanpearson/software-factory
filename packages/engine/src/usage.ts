@@ -105,34 +105,29 @@ export async function loadUsageSummary(
 	};
 }
 
-export async function loadOverview(db: Db, now: Date): Promise<Overview> {
-	const weekAgo = new Date(now.getTime() - 7 * DAY_MS);
+async function loadRunningSteps(db: Db): Promise<RunningStep[]> {
+	const rows = await db
+		.select({
+			runId: stepRun.runId,
+			workflowKey: workflowDefinition.key,
+			stepKey: stepRun.stepKey,
+			attempt: stepRun.attempt,
+			startedAt: stepRun.startedAt,
+			workerName: worker.name,
+		})
+		.from(stepRun)
+		.innerJoin(workflowRun, eq(workflowRun.id, stepRun.runId))
+		.innerJoin(workflowDefinition, eq(workflowDefinition.id, workflowRun.definitionId))
+		// The live lease says which worker holds the step.
+		.leftJoin(jobLease, and(eq(jobLease.stepRunId, stepRun.id), isNull(jobLease.endedAt)))
+		.leftJoin(worker, eq(worker.id, jobLease.workerId))
+		.where(eq(stepRun.status, "running"))
+		.orderBy(stepRun.startedAt);
+	return rows.map((r) => ({ ...r, startedAt: r.startedAt?.toISOString() ?? null }));
+}
 
-	const running: RunningStep[] = (
-		await db
-			.select({
-				runId: stepRun.runId,
-				workflowKey: workflowDefinition.key,
-				stepKey: stepRun.stepKey,
-				attempt: stepRun.attempt,
-				startedAt: stepRun.startedAt,
-				workerName: worker.name,
-			})
-			.from(stepRun)
-			.innerJoin(workflowRun, eq(workflowRun.id, stepRun.runId))
-			.innerJoin(workflowDefinition, eq(workflowDefinition.id, workflowRun.definitionId))
-			// The live lease says which worker holds the step.
-			.leftJoin(jobLease, and(eq(jobLease.stepRunId, stepRun.id), isNull(jobLease.endedAt)))
-			.leftJoin(worker, eq(worker.id, jobLease.workerId))
-			.where(eq(stepRun.status, "running"))
-			.orderBy(stepRun.startedAt)
-	).map((r) => ({ ...r, startedAt: r.startedAt?.toISOString() ?? null }));
-
-	const [pending] = await db
-		.select({ count: sql<number>`count(*)::int` })
-		.from(approval)
-		.where(eq(approval.status, "pending"));
-
+/** When the latest scheduled retry of a paused step is due, in epoch milliseconds; null if none. */
+async function loadResumeMs(db: Db): Promise<number | null> {
 	// A paused attempt is followed by a queued one; the retry event holds the delay (07, engine).
 	const waiting = await db.execute<{ resume_ms: string | number | null }>(sql`
 		select extract(epoch from max(e.occurred_at + make_interval(secs => (e.payload->>'delaySeconds')::int))) * 1000 as resume_ms
@@ -145,10 +140,19 @@ export async function loadOverview(db: Db, now: Date): Promise<Overview> {
 	// Epoch milliseconds, because the driver hands raw timestamps back as strings. It may hand the
 	// float back as a string too, so convert.
 	const raw = waiting.rows[0]?.resume_ms;
-	const resumeMs = raw == null ? null : Number(raw);
+	return raw == null ? null : Number(raw);
+}
+
+export async function loadOverview(db: Db, now: Date): Promise<Overview> {
+	const weekAgo = new Date(now.getTime() - 7 * DAY_MS);
+	const [pending] = await db
+		.select({ count: sql<number>`count(*)::int` })
+		.from(approval)
+		.where(eq(approval.status, "pending"));
+	const resumeMs = await loadResumeMs(db);
 
 	return {
-		runningSteps: running,
+		runningSteps: await loadRunningSteps(db),
 		pendingApprovals: pending?.count ?? 0,
 		recentFailures: await loadRuns(db, {
 			// Archiving a failed run is how the operator clears it from this list.

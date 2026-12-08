@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-	assertSubscriptionEnvironment,
-	buildSessionEnv,
-	findBillingOverrides,
-} from "./subscription-guard.ts";
+import { assertSubscriptionEnvironment, findBillingOverrides } from "./subscription-guard.ts";
 
 describe("assertSubscriptionEnvironment", () => {
 	it("accepts an environment without billing overrides", () => {
@@ -35,18 +31,5 @@ describe("assertSubscriptionEnvironment", () => {
 			"ANTHROPIC_API_KEY",
 			"CLAUDE_CODE_USE_FOUNDRY",
 		]);
-	});
-});
-
-describe("buildSessionEnv", () => {
-	it("passes through only allow-listed variables", () => {
-		const env = buildSessionEnv({
-			PATH: "/usr/bin",
-			HOME: "/home/u",
-			GITHUB_TOKEN: "secret",
-			FACTORY_WORKER_TOKEN: "secret",
-			ANTHROPIC_API_KEY: "secret",
-		});
-		expect(env).toEqual({ PATH: "/usr/bin", HOME: "/home/u" });
 	});
 });

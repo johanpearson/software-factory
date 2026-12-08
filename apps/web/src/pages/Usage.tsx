@@ -1,8 +1,11 @@
-import { type UsageRow, UsageSummary } from "@factory/contracts";
+import { UsageSummary } from "@factory/contracts";
 import { apiGet } from "../api.ts";
 import { useResource } from "../resource.ts";
-import { Loadable, Time } from "./parts.tsx";
-import { money, tokens } from "./usage-format.ts";
+import { Loadable } from "./Loadable.tsx";
+import { money } from "./money.ts";
+import { Time } from "./Time.tsx";
+import { tokens } from "./tokens.ts";
+import { UsageGroup } from "./UsageGroup.tsx";
 
 export function Usage() {
 	const { state } = useResource(() => apiGet("/usage", UsageSummary));
@@ -23,9 +26,9 @@ export function Usage() {
 							{u.totals.billedCostUsd !== null && <> · {money(u.totals.billedCostUsd)} billed</>}
 						</p>
 
-						<Grouped title="By role" rows={u.byRole} />
-						<Grouped title="By workflow" rows={u.byWorkflow} />
-						<Grouped title="By model" rows={u.byModel} />
+						<UsageGroup title="By role" rows={u.byRole} />
+						<UsageGroup title="By workflow" rows={u.byWorkflow} />
+						<UsageGroup title="By model" rows={u.byModel} />
 
 						<h3>Sessions</h3>
 						{u.sessions.length === 0 ? (
@@ -68,36 +71,5 @@ export function Usage() {
 				)}
 			</Loadable>
 		</section>
-	);
-}
-
-function Grouped({ title, rows }: { title: string; rows: UsageRow[] }) {
-	if (rows.length === 0) return null;
-	return (
-		<>
-			<h3>{title}</h3>
-			<table aria-label={title}>
-				<thead>
-					<tr>
-						<th>Name</th>
-						<th>Sessions</th>
-						<th>In</th>
-						<th>Out</th>
-						<th>Notional</th>
-					</tr>
-				</thead>
-				<tbody>
-					{rows.map((r) => (
-						<tr key={r.key ?? "(none)"}>
-							<td>{r.key ?? "unknown"}</td>
-							<td>{r.sessions}</td>
-							<td>{tokens(r.inputTokens)}</td>
-							<td>{tokens(r.outputTokens)}</td>
-							<td>{money(r.notionalCostUsd)}</td>
-						</tr>
-					))}
-				</tbody>
-			</table>
-		</>
 	);
 }

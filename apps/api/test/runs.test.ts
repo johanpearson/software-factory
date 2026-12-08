@@ -35,6 +35,33 @@ afterAll(async () => {
 const asOperator = { "x-test-actor": "operator" };
 const missing = "00000000-0000-4000-8000-000000000000";
 
+/** Registers a one-step definition that waits at an approval, under a key no other test uses. */
+async function registerGateDefinition(): Promise<string> {
+	const key = `test.runs-api.${Math.random().toString(36).slice(2, 10)}`;
+	await engine.runs.registerDefinition(
+		{
+			key,
+			version: 1,
+			start: "gate",
+			steps: {
+				gate: {
+					type: "approval",
+					kind: "stage_gate",
+					risk: "low",
+					requestedAction: "Approve",
+					reason: "Test",
+					next: [{ to: "$succeed" }],
+				},
+			},
+		},
+		operator,
+	);
+	return key;
+}
+
+const postRun = (payload: object) =>
+	app.inject({ method: "POST", url: "/runs", headers: asOperator, payload });
+
 describe("runs API", () => {
 	it("answers 401 without an actor", async () => {
 		for (const url of ["/runs", `/runs/${missing}`]) {
@@ -44,29 +71,7 @@ describe("runs API", () => {
 	});
 
 	it("lists a started run and returns its detail", async () => {
-		const key = `test.runs-api.${Date.now()}`;
-		await engine.runs.registerDefinition(
-			{
-				key,
-				version: 1,
-				start: "gate",
-				steps: {
-					gate: {
-						type: "approval",
-						kind: "stage_gate",
-						risk: "low",
-						requestedAction: "Approve",
-						reason: "Test",
-						next: [
-							{ when: { outcome: "approved" }, to: "$succeed" },
-							{ when: { outcome: "changes_requested" }, to: "gate" },
-							{ when: { outcome: "rejected" }, to: "$reject" },
-						],
-					},
-				},
-			},
-			operator,
-		);
+		const key = await registerGateDefinition();
 		const { runId } = await engine.runs.start({ definitionKey: key }, operator);
 
 		const list = await app.inject({ method: "GET", url: "/runs?limit=200", headers: asOperator });
@@ -87,31 +92,8 @@ describe("runs API", () => {
 	});
 
 	describe("POST /runs", () => {
-		async function register(): Promise<string> {
-			const key = `test.start-run.${Date.now()}`;
-			await engine.runs.registerDefinition(
-				{
-					key,
-					version: 1,
-					start: "gate",
-					steps: {
-						gate: {
-							type: "approval",
-							kind: "stage_gate",
-							risk: "low",
-							requestedAction: "Approve",
-							reason: "Test",
-							next: [{ to: "$succeed" }],
-						},
-					},
-				},
-				operator,
-			);
-			return key;
-		}
-
 		it("starts a run and returns its id (the audit event is covered in audit-coverage.test.ts)", async () => {
-			const key = await register();
+			const key = await registerGateDefinition();
 			const res = await app.inject({
 				method: "POST",
 				url: "/runs",
@@ -129,17 +111,12 @@ describe("runs API", () => {
 		});
 
 		it("answers 404 for an unknown definition or version", async () => {
-			const key = await register();
+			const key = await registerGateDefinition();
 			for (const payload of [
 				{ definitionKey: "no.such.definition" },
 				{ definitionKey: key, version: 99 },
 			]) {
-				const res = await app.inject({
-					method: "POST",
-					url: "/runs",
-					headers: asOperator,
-					payload,
-				});
+				const res = await postRun(payload);
 				expect(res.statusCode, JSON.stringify(payload)).toBe(404);
 			}
 		});
@@ -151,12 +128,7 @@ describe("runs API", () => {
 				{ definitionKey: "x", extra: 1 },
 				{ definitionKey: "x", version: 0 },
 			]) {
-				const res = await app.inject({
-					method: "POST",
-					url: "/runs",
-					headers: asOperator,
-					payload,
-				});
+				const res = await postRun(payload);
 				expect(res.statusCode, JSON.stringify(payload)).toBe(400);
 			}
 		});
@@ -177,25 +149,7 @@ describe("runs API", () => {
 
 describe("archiving runs (#56)", () => {
 	async function startGateRun(): Promise<string> {
-		const key = `test.archive-api.${Math.random().toString(36).slice(2, 10)}`;
-		await engine.runs.registerDefinition(
-			{
-				key,
-				version: 1,
-				start: "gate",
-				steps: {
-					gate: {
-						type: "approval",
-						kind: "stage_gate",
-						risk: "low",
-						requestedAction: "Approve",
-						reason: "Test",
-						next: [{ to: "$succeed" }],
-					},
-				},
-			},
-			operator,
-		);
+		const key = await registerGateDefinition();
 		return (await engine.runs.start({ definitionKey: key }, operator)).runId;
 	}
 

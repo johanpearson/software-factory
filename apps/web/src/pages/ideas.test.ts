@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseTags } from "./Ideas.tsx";
+import { parseTags } from "./CaptureForm.tsx";
 
 describe("parseTags", () => {
 	it("splits on commas, trims and drops empties", () => {

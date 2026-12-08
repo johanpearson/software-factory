@@ -296,11 +296,10 @@ function overlaps(run: { list: number; to: number }, window: Window): boolean {
 
 function outermost(blocks: CopiedBlock[]): CopiedBlock[] {
 	const sorted = [...blocks].sort((a, b) => a.start - b.start || b.end - a.end);
-	const kept: CopiedBlock[] = [];
-	for (const block of sorted) {
-		if (!kept.some((outer) => outer.start <= block.start && block.end <= outer.end)) {
-			kept.push(block);
-		}
-	}
-	return kept;
+	// A block inside a dropped one is inside the block that dropped it too, so checking against
+	// every earlier block gives the same answer as checking against the kept ones.
+	return sorted.filter(
+		(block, i) =>
+			!sorted.slice(0, i).some((outer) => outer.start <= block.start && block.end <= outer.end),
+	);
 }

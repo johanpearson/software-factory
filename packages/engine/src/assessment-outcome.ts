@@ -1,9 +1,9 @@
 import type { DecideApprovalRequest } from "@factory/contracts";
 import { idea } from "@factory/db";
 import { and, eq } from "drizzle-orm";
+import type { assessmentToApply } from "./assessment-to-apply.ts";
 import { audit } from "./audit.ts";
 import type { Actor, Db } from "./context.ts";
-import type { assessmentToApply } from "./ideas.ts";
 
 export interface AssessmentOutcome {
 	runId: string;

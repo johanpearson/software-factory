@@ -1,28 +1,34 @@
 import { describe, expect, it } from "vitest";
-import { parseRoute } from "./route.ts";
+import { parseRoute, type Route } from "./route.ts";
+
+const cases: [hash: string, route: Route][] = [
+	["", { kind: "overview" }],
+	["#/", { kind: "overview" }],
+	["#/overview", { kind: "overview" }],
+	["#/runs", { kind: "runs" }],
+	["#/runs/abc", { kind: "run", id: "abc" }],
+	["#/approvals", { kind: "approvals" }],
+	["#/usage", { kind: "usage" }],
+	["#/ideas", { kind: "ideas" }],
+	["#/ideas/abc", { kind: "idea", id: "abc" }],
+];
+
+const notFound: string[] = [
+	"#/ideas/abc/extra",
+	"#/runs/abc/extra",
+	"#/overview/abc",
+	"#/approvals/abc",
+	"#/nope",
+	"#/constructor",
+	"#/constructor/abc",
+];
 
 describe("parseRoute", () => {
-	it("defaults to the overview", () => {
-		expect(parseRoute("")).toEqual({ kind: "overview" });
-		expect(parseRoute("#/")).toEqual({ kind: "overview" });
-		expect(parseRoute("#/overview")).toEqual({ kind: "overview" });
+	it.each(cases)("reads %j", (hash, route) => {
+		expect(parseRoute(hash)).toEqual(route);
 	});
 
-	it("reads the run list, a run id, the inbox and usage", () => {
-		expect(parseRoute("#/runs")).toEqual({ kind: "runs" });
-		expect(parseRoute("#/runs/abc")).toEqual({ kind: "run", id: "abc" });
-		expect(parseRoute("#/approvals")).toEqual({ kind: "approvals" });
-		expect(parseRoute("#/usage")).toEqual({ kind: "usage" });
-	});
-
-	it("reads the idea list and one idea", () => {
-		expect(parseRoute("#/ideas")).toEqual({ kind: "ideas" });
-		expect(parseRoute("#/ideas/abc")).toEqual({ kind: "idea", id: "abc" });
-		expect(parseRoute("#/ideas/abc/extra")).toEqual({ kind: "not_found" });
-	});
-
-	it("does not guess at anything else", () => {
-		expect(parseRoute("#/runs/abc/extra")).toEqual({ kind: "not_found" });
-		expect(parseRoute("#/nope")).toEqual({ kind: "not_found" });
+	it.each(notFound)("does not guess at %j", (hash) => {
+		expect(parseRoute(hash)).toEqual({ kind: "not_found" });
 	});
 });

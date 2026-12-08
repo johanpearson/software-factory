@@ -17,10 +17,23 @@ interface Call {
 	body?: Record<string, unknown>;
 }
 
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+
 /** A GitHub that knows one repository, its default branch and the open pull requests. */
 function fakeGitHub(options: { defaultBranch?: string; open?: { html_url: string }[] } = {}) {
 	const calls: Call[] = [];
 	let failWith: number | null = null;
+	const routes = new Map<string, () => Response>([
+		[
+			"GET /repos/me/incubator",
+			() => json(200, { default_branch: options.defaultBranch ?? "main" }),
+		],
+		["GET /repos/me/incubator/pulls", () => json(200, options.open ?? [])],
+		[
+			"POST /repos/me/incubator/pulls",
+			() => json(201, { html_url: "https://github.com/me/incubator/pull/7" }),
+		],
+	]);
 	const impl = (async (url: string, init: RequestInit = {}) => {
 		const method = init.method ?? "GET";
 		calls.push({
@@ -29,19 +42,9 @@ function fakeGitHub(options: { defaultBranch?: string; open?: { html_url: string
 			auth: (init.headers as Record<string, string>).authorization ?? "",
 			body: init.body ? JSON.parse(String(init.body)) : undefined,
 		});
-		const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 		if (failWith) return json(failWith, { message: `nope ${TOKEN}` });
-		const path = new URL(url).pathname;
-		if (method === "GET" && path === "/repos/me/incubator") {
-			return json(200, { default_branch: options.defaultBranch ?? "main" });
-		}
-		if (method === "GET" && path === "/repos/me/incubator/pulls") {
-			return json(200, options.open ?? []);
-		}
-		if (method === "POST" && path === "/repos/me/incubator/pulls") {
-			return json(201, { html_url: "https://github.com/me/incubator/pull/7" });
-		}
-		return json(404, {});
+		const handler = routes.get(`${method} ${new URL(url).pathname}`);
+		return handler ? handler() : json(404, {});
 	}) as unknown as typeof fetch;
 	return { impl, calls, failWith: (s: number | null) => (failWith = s) };
 }

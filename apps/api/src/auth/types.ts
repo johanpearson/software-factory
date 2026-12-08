@@ -33,10 +33,15 @@ declare module "fastify" {
 	}
 }
 
-export class UnauthenticatedError extends Error {
+/** Common base so both failures can be told apart from other errors; each maps to its own status. */
+export class AuthError extends Error {
+	override name = "AuthError";
+}
+
+export class UnauthenticatedError extends AuthError {
 	override name = "UnauthenticatedError";
 }
 
-export class CsrfError extends Error {
+export class CsrfError extends AuthError {
 	override name = "CsrfError";
 }

@@ -1,5 +1,3 @@
-import { useSyncExternalStore } from "react";
-
 export type Route =
 	| { kind: "overview" }
 	| { kind: "runs" }
@@ -10,27 +8,29 @@ export type Route =
 	| { kind: "usage" }
 	| { kind: "not_found" };
 
+const NOT_FOUND: Route = { kind: "not_found" };
+
+// Maps, not objects: a path segment such as "constructor" must not find an inherited member.
+const PAGES = new Map<string, Route>([
+	["overview", { kind: "overview" }],
+	["runs", { kind: "runs" }],
+	["ideas", { kind: "ideas" }],
+	["approvals", { kind: "approvals" }],
+	["usage", { kind: "usage" }],
+]);
+/** Sections whose second path segment is the id of one item. */
+const ITEMS = new Map<string, "run" | "idea">([
+	["runs", "run"],
+	["ideas", "idea"],
+]);
+
 /** Hash routing: no server rewrite rules, and nothing here ever reaches the API. */
 export function parseRoute(hash: string): Route {
 	const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean);
-	const [first, second] = parts;
-	if (parts.length === 0 || (first === "overview" && parts.length === 1)) {
-		return { kind: "overview" };
-	}
-	if (first === "runs" && parts.length === 1) return { kind: "runs" };
-	if (first === "runs" && second && parts.length === 2) return { kind: "run", id: second };
-	if (first === "ideas" && parts.length === 1) return { kind: "ideas" };
-	if (first === "ideas" && second && parts.length === 2) return { kind: "idea", id: second };
-	if (first === "approvals" && parts.length === 1) return { kind: "approvals" };
-	if (first === "usage" && parts.length === 1) return { kind: "usage" };
-	return { kind: "not_found" };
-}
-
-const subscribe = (notify: () => void) => {
-	window.addEventListener("hashchange", notify);
-	return () => window.removeEventListener("hashchange", notify);
-};
-
-export function useHash(): string {
-	return useSyncExternalStore(subscribe, () => window.location.hash);
+	const [section = "", id] = parts;
+	if (parts.length === 0) return { kind: "overview" };
+	if (parts.length === 1) return PAGES.get(section) ?? NOT_FOUND;
+	if (parts.length !== 2 || !id) return NOT_FOUND;
+	const kind = ITEMS.get(section);
+	return kind ? { kind, id } : NOT_FOUND;
 }

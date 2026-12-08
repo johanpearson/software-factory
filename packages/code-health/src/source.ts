@@ -16,12 +16,14 @@ const TEST = /(^|\/)(test|e2e)\/|\.(test|spec)\.[a-z]+$/;
 // A file marks itself generated with an `@generated` comment near the top.
 const GENERATED = /@generated\b/;
 
+const matches = (pattern: RegExp, path: RepoPath) => pattern.test(path);
+
 export function isScored(path: RepoPath): boolean {
-	return SOURCE.test(path) && !path.endsWith(".d.ts");
+	return matches(SOURCE, path) && !path.endsWith(".d.ts");
 }
 
 export function isTest(path: RepoPath): boolean {
-	return TEST.test(path);
+	return matches(TEST, path);
 }
 
 /** Undefined for a generated file, which is not scored. */

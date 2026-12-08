@@ -19,7 +19,8 @@ import { expireLeases } from "./lease-end.ts";
 import { revokeWorker } from "./revoke-worker.ts";
 import { read } from "./unit-of-work.ts";
 import { recordWorkerEvents } from "./worker-events.ts";
-import { listWorkerViews, workerForToken } from "./workers.ts";
+import { listWorkerViews } from "./worker-views.ts";
+import { workerForToken } from "./workers.ts";
 
 export class WorkersApi {
 	readonly #ctx: EngineContext;

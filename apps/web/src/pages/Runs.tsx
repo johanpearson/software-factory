@@ -3,12 +3,10 @@ import { useState } from "react";
 import { z } from "zod";
 import { ApiError, apiGet, apiPost } from "../api.ts";
 import { useResource } from "../resource.ts";
-import { Loadable, Time } from "./parts.tsx";
+import { Loadable } from "./Loadable.tsx";
+import { RunsTable } from "./RunsTable.tsx";
 
 const RunList = z.object({ runs: z.array(RunSummary) });
-
-// The API refuses to archive anything else (409), so this only decides when to show the button.
-const FINISHED = new Set(["succeeded", "failed", "rejected", "cancelled"]);
 
 export function Runs() {
 	const [showArchived, setShowArchived] = useState(false);
@@ -44,47 +42,7 @@ export function Runs() {
 			{message && <p role="alert">{message}</p>}
 			<Loadable state={state}>
 				{({ runs }) =>
-					runs.length === 0 ? (
-						<p>No runs yet.</p>
-					) : (
-						<table>
-							<thead>
-								<tr>
-									<th>Workflow</th>
-									<th>Status</th>
-									<th>Step</th>
-									<th>Started</th>
-									<th />
-								</tr>
-							</thead>
-							<tbody>
-								{runs.map((run) => (
-									<tr key={run.id}>
-										<td>
-											<a href={`#/runs/${run.id}`}>
-												{run.definitionKey} v{run.definitionVersion}
-											</a>
-										</td>
-										<td>
-											{run.status}
-											{run.archivedAt && <small> (archived)</small>}
-										</td>
-										<td>{run.currentStepKey ?? "–"}</td>
-										<td>
-											<Time iso={run.createdAt} />
-										</td>
-										<td>
-											{FINISHED.has(run.status) && !run.archivedAt && (
-												<button type="button" onClick={() => archive(run.id)}>
-													Archive
-												</button>
-											)}
-										</td>
-									</tr>
-								))}
-							</tbody>
-						</table>
-					)
+					runs.length === 0 ? <p>No runs yet.</p> : <RunsTable runs={runs} onArchive={archive} />
 				}
 			</Loadable>
 		</section>

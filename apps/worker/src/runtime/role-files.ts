@@ -26,8 +26,8 @@ export interface RoleSetup {
 }
 
 export class RoleFileError extends Error {
-	constructor(file: string, problem: string) {
-		super(`${file}: ${problem}`);
+	constructor(failure: { file: string; problem: string }) {
+		super(`${failure.file}: ${failure.problem}`);
 		this.name = "RoleFileError";
 	}
 }
@@ -49,55 +49,74 @@ export class RoleRegistry {
 	}
 }
 
-function readFile(path: string): string {
+/** A file or directory on disk, named so the functions below do not take bare strings. */
+interface At {
+	path: string;
+}
+
+function readFile({ path }: At): string {
 	try {
 		return readFileSync(path, "utf8");
 	} catch (err) {
-		throw new RoleFileError(path, `cannot read the file (${(err as Error).message})`);
+		throw new RoleFileError({
+			file: path,
+			problem: `cannot read the file (${(err as Error).message})`,
+		});
 	}
 }
 
-/** Loads and validates every role under `aiDir`. Throws `RoleFileError` naming the first bad file. */
-export function loadRoles(aiDir: string): RoleRegistry {
-	const rolesDir = join(aiDir, "roles");
+function listRoleFiles({ path: rolesDir }: At): string[] {
 	let files: string[];
 	try {
 		files = readdirSync(rolesDir)
 			.filter((f) => f.endsWith(".yaml"))
 			.sort();
 	} catch (err) {
-		throw new RoleFileError(rolesDir, `cannot list the roles (${(err as Error).message})`);
+		throw new RoleFileError({
+			file: rolesDir,
+			problem: `cannot list the roles (${(err as Error).message})`,
+		});
 	}
-	if (files.length === 0) throw new RoleFileError(rolesDir, "no role files found");
+	if (files.length === 0)
+		throw new RoleFileError({ file: rolesDir, problem: "no role files found" });
+	return files;
+}
 
-	const roles = new Map<string, RoleSetup>();
-	for (const file of files) {
-		const path = join(rolesDir, file);
-		const name = basename(file, ".yaml");
-		if (!ROLE_NAME.test(name)) {
-			throw new RoleFileError(
-				path,
-				"the file name must be lower snake_case, like backend_developer.yaml",
-			);
-		}
-		let raw: unknown;
-		try {
-			raw = parseYaml(readFile(path));
-		} catch (err) {
-			if (err instanceof RoleFileError) throw err;
-			throw new RoleFileError(path, `invalid YAML (${(err as Error).message})`);
-		}
-		const parsed = RoleFile.safeParse(raw);
-		if (!parsed.success) {
-			const problems = parsed.error.issues
-				.map((i) => `${i.path.join(".") || "(file)"}: ${i.message}`)
-				.join("; ");
-			throw new RoleFileError(path, problems);
-		}
-		const promptPath = join(aiDir, "prompts", parsed.data.prompt);
-		const prompt = readFile(promptPath).trim();
-		if (prompt === "") throw new RoleFileError(promptPath, "the prompt is empty");
-		roles.set(name, { profile: parsed.data.profile, model: parsed.data.model, prompt });
+function parseRoleYaml({ path }: At): z.infer<typeof RoleFile> {
+	let raw: unknown;
+	try {
+		raw = parseYaml(readFile({ path }));
+	} catch (err) {
+		if (err instanceof RoleFileError) throw err;
+		throw new RoleFileError({ file: path, problem: `invalid YAML (${(err as Error).message})` });
 	}
-	return new RoleRegistry(roles);
+	const parsed = RoleFile.safeParse(raw);
+	if (parsed.success) return parsed.data;
+	const problems = parsed.error.issues
+		.map((i) => `${i.path.join(".") || "(file)"}: ${i.message}`)
+		.join("; ");
+	throw new RoleFileError({ file: path, problem: problems });
+}
+
+/** One role file and the prompt it points to. */
+function loadRole(source: { aiDir: string; file: string }): [name: string, setup: RoleSetup] {
+	const path = join(source.aiDir, "roles", source.file);
+	const name = basename(source.file, ".yaml");
+	if (!ROLE_NAME.test(name)) {
+		throw new RoleFileError({
+			file: path,
+			problem: "the file name must be lower snake_case, like backend_developer.yaml",
+		});
+	}
+	const data = parseRoleYaml({ path });
+	const promptPath = join(source.aiDir, "prompts", data.prompt);
+	const prompt = readFile({ path: promptPath }).trim();
+	if (prompt === "") throw new RoleFileError({ file: promptPath, problem: "the prompt is empty" });
+	return [name, { profile: data.profile, model: data.model, prompt }];
+}
+
+/** Loads and validates every role under `aiDir`. Throws `RoleFileError` naming the first bad file. */
+export function loadRoles(aiDir: string): RoleRegistry {
+	const files = listRoleFiles({ path: join(aiDir, "roles") });
+	return new RoleRegistry(new Map(files.map((file) => loadRole({ aiDir, file }))));
 }

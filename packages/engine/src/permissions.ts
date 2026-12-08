@@ -1,5 +1,5 @@
-import { ForbiddenError } from "./approvals.ts";
 import type { Actor } from "./context.ts";
+import { ForbiddenError } from "./forbidden-error.ts";
 
 /**
  * Only an operator may do this. The check lives in the engine, not only at the HTTP edge, so no

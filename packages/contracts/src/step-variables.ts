@@ -26,17 +26,19 @@ export function isStepVariable(name: string): name is StepVariable {
 
 type Step = z.infer<typeof AgentTaskStep>;
 
+function resolveVariable(name: string, context: Record<string, unknown>): string {
+	if (!isStepVariable(name)) throw new StepVariableError(`unknown step variable {${name}}`);
+	const value = context[name];
+	if (typeof value !== "string" || !UUID.test(value)) {
+		throw new StepVariableError(`the run context has no valid ${name} for {${name}}`);
+	}
+	return value;
+}
+
 /** Returns the step with its variables filled in. Throws `StepVariableError` if one cannot be. */
 export function expandStep(step: Step, context: Record<string, unknown>): Step {
-	const fill = (text: string) =>
-		text.replace(PLACEHOLDER, (whole, name: string) => {
-			if (!isStepVariable(name)) throw new StepVariableError(`unknown step variable {${name}}`);
-			const value = context[name];
-			if (typeof value !== "string" || !UUID.test(value)) {
-				throw new StepVariableError(`the run context has no valid ${name} for {${name}}`);
-			}
-			return value;
-		});
+	const fill = (text: Step["instructions"]) =>
+		text.replace(PLACEHOLDER, (...match) => resolveVariable(match[1] as string, context));
 	return {
 		...step,
 		instructions: fill(step.instructions),

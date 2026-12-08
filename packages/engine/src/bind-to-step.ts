@@ -1,6 +1,7 @@
 import { stepRun } from "@factory/db";
 import { and, desc, eq } from "drizzle-orm";
-import { artefactsOfStepRun, bindArtefacts } from "./approvals.ts";
+import { bindArtefacts } from "./artefact-binding.ts";
+import { artefactsOfStepRun } from "./artefact-queries.ts";
 import type { Db } from "./context.ts";
 
 export interface BindTarget {

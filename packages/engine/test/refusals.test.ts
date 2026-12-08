@@ -3,15 +3,11 @@
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { LeaseLostError, NotFoundError, WorkflowEngine } from "../src/index.ts";
-import {
-	appRoleUrl,
-	draftReviewDefinition,
-	operator,
-	ownerClient,
-	steps,
-	uniqueKey,
-	waitFor,
-} from "./helpers.ts";
+import { draftReviewDefinition, uniqueKey } from "./draft-review.ts";
+import { appRoleUrl, operator } from "./helpers.ts";
+import { ownerClient } from "./owner-client.ts";
+import { steps } from "./step-queries.ts";
+import { waitFor } from "./wait-for.ts";
 
 const MISSING = "00000000-0000-4000-8000-000000000000";
 

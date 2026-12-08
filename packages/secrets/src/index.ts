@@ -1,9 +1,9 @@
+export { envSource } from "./env-source.ts";
+export { fileSource } from "./file-source.ts";
 export { createLogger, type Logger } from "./logger.ts";
 export { MASK, MIN_SECRET_LENGTH, Redactor } from "./redactor.ts";
 export {
 	createSecretResolver,
-	envSource,
-	fileSource,
 	MissingSecretError,
 	SECRET_NAMES,
 	type SecretName,

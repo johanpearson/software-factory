@@ -6,8 +6,12 @@ describe("password hashing", () => {
 		const stored = await hashPassword("correct horse battery staple");
 		expect(isPasswordHash(stored)).toBe(true);
 		expect(stored).not.toContain("correct horse");
-		expect(await verifyPassword("correct horse battery staple", stored)).toBe(true);
-		expect(await verifyPassword("correct horse battery stapl", stored)).toBe(false);
+		expect(await verifyPassword({ password: "correct horse battery staple", stored: stored })).toBe(
+			true,
+		);
+		expect(await verifyPassword({ password: "correct horse battery stapl", stored: stored })).toBe(
+			false,
+		);
 	});
 
 	it("salts: the same password hashes differently", async () => {
@@ -18,6 +22,6 @@ describe("password hashing", () => {
 
 	it("rejects a malformed stored value instead of throwing", async () => {
 		expect(isPasswordHash("plaintext")).toBe(false);
-		expect(await verifyPassword("anything", "plaintext")).toBe(false);
+		expect(await verifyPassword({ password: "anything", stored: "plaintext" })).toBe(false);
 	});
 });
