@@ -1,29 +1,9 @@
 import type { HealthResponse } from "@factory/contracts";
-import {
-	ArtefactVerificationError,
-	ForbiddenError,
-	IdeaStateError,
-	InvalidEnrolmentError,
-	InvalidEventError,
-	LeaseLostError,
-	NotFoundError,
-	RunStateError,
-} from "@factory/engine";
 import { createLogger, type Logger, Redactor } from "@factory/secrets";
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from "fastify";
-import { ZodError } from "zod";
-import { type ApprovalsDeps, registerApprovalRoutes } from "./approvals-routes.ts";
-import { type ArtefactsDeps, registerArtefactRoutes } from "./artefacts-routes.ts";
-import {
-	type AuthModule,
-	CsrfError,
-	installAuthGuard,
-	UnauthenticatedError,
-} from "./auth/index.ts";
-import { type IdeasDeps, registerIdeaRoutes } from "./ideas-routes.ts";
-import { type RunsDeps, registerRunRoutes } from "./runs-routes.ts";
-import { registerUsageRoutes, type UsageDeps } from "./usage-routes.ts";
-import { registerWorkerRoutes, type WorkerDeps } from "./worker-routes.ts";
+import { installAuthGuard } from "./auth/index.ts";
+import { type AppDeps, registerDomainRoutes } from "./domain-routes.ts";
+import { responseFor } from "./error-responses.ts";
 
 export interface RouteSummary {
 	method: string;
@@ -36,19 +16,6 @@ declare module "fastify" {
 	}
 }
 
-export interface AppDeps
-	extends Omit<ApprovalsDeps, "engine">,
-		Omit<WorkerDeps, "engine">,
-		Omit<ArtefactsDeps, "engine"> {
-	engine: ApprovalsDeps["engine"] &
-		WorkerDeps["engine"] &
-		RunsDeps["engine"] &
-		UsageDeps["engine"] &
-		IdeasDeps["engine"] &
-		ArtefactsDeps["engine"];
-	auth: AuthModule;
-}
-
 /** Without `deps` only /health is served; domain routes need an engine and an auth module. */
 export function buildApp(
 	deps?: AppDeps,
@@ -59,36 +26,8 @@ export function buildApp(
 	const app: FastifyInstance = Fastify({ loggerInstance: logger as FastifyBaseLogger });
 
 	app.setErrorHandler((error, _request, reply) => {
-		if (error instanceof ZodError) {
-			return reply.code(400).send({ error: "invalid_request", issues: error.issues });
-		}
-		if (error instanceof UnauthenticatedError) {
-			return reply.code(401).send({ error: "unauthenticated" });
-		}
-		if (error instanceof CsrfError) {
-			return reply.code(403).send({ error: "csrf" });
-		}
-		if (error instanceof InvalidEnrolmentError) {
-			// One answer for unknown, used and expired, so a guesser learns nothing.
-			return reply.code(403).send({ error: "invalid_enrolment_code" });
-		}
-		if (error instanceof LeaseLostError) {
-			return reply.code(409).send({ error: "lease_lost", message: error.message });
-		}
-		if (error instanceof ForbiddenError) {
-			return reply.code(403).send({ error: "forbidden", message: error.message });
-		}
-		if (error instanceof NotFoundError) {
-			return reply.code(404).send({ error: "not_found", message: error.message });
-		}
-		if (
-			error instanceof ArtefactVerificationError ||
-			error instanceof InvalidEventError ||
-			error instanceof IdeaStateError ||
-			error instanceof RunStateError
-		) {
-			return reply.code(409).send({ error: "conflict", message: error.message });
-		}
+		const known = responseFor(error);
+		if (known) return reply.code(known.status).send(known.body);
 		// Anything else is a bug; do not leak internals to the client.
 		app.log.error({ err: error }, "unhandled error");
 		return reply.code(500).send({ error: "internal" });
@@ -110,14 +49,6 @@ export function buildApp(
 		async (): Promise<HealthResponse> => ({ status: "ok", service: "api" }),
 	);
 
-	if (deps) {
-		deps.auth.registerRoutes(app);
-		registerApprovalRoutes(app, deps);
-		registerRunRoutes(app, deps);
-		registerIdeaRoutes(app, deps);
-		registerArtefactRoutes(app, deps);
-		registerUsageRoutes(app, deps);
-		registerWorkerRoutes(app, deps);
-	}
+	if (deps) registerDomainRoutes(app, deps);
 	return app;
 }

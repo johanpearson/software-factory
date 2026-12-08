@@ -1,21 +1,14 @@
 import { LoginRequest, type SessionView } from "@factory/contracts";
-import { auditEvent, type DbHandle } from "@factory/db";
-import type { Actor } from "@factory/engine";
-import { parseCookie, stringifySetCookie } from "cookie";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { verifyPassword } from "./password.ts";
+import { type CredentialPolicy, checkCredentials } from "./credentials.ts";
+import * as audit from "./operator-audit.ts";
+import * as cookies from "./session-cookie.ts";
 import { type ActiveSession, SessionStore } from "./sessions.ts";
 import { LoginThrottle } from "./throttle.ts";
-import { verifyTotp } from "./totp.ts";
 import { type Authenticate, type AuthModule, UnauthenticatedError } from "./types.ts";
 
-export const SESSION_COOKIE = "factory_session";
-const OPERATOR: Actor = { type: "operator", id: "operator" };
-// Failed logins have no authenticated actor; the system records them.
-const AUTH_SYSTEM: Actor = { type: "system", id: "auth" };
-
 export interface OperatorAuthOptions {
-	handle: Pick<DbHandle, "db">;
+	handle: audit.SessionStorage["handle"];
 	passwordHash: string;
 	totpSecret: string;
 	sessions?: SessionStore;
@@ -23,134 +16,89 @@ export interface OperatorAuthOptions {
 	now?: () => number;
 }
 
+/** What every handler of the module shares. */
+interface OperatorContext extends audit.SessionStorage {
+	credentials: CredentialPolicy;
+	throttle: LoginThrottle;
+}
+
+type Login = ReturnType<typeof LoginRequest.parse>;
+
+const view = (session: ActiveSession): SessionView => ({
+	actor: { type: "operator", id: audit.ACTORS.operator.id },
+	csrfToken: session.csrfToken,
+	expiresAt: session.expiresAt.toISOString(),
+});
+
+async function login(ctx: OperatorContext, request: FastifyRequest, reply: FastifyReply) {
+	const body = LoginRequest.parse(request.body);
+	const retryAfter = ctx.throttle.retryAfterSeconds();
+	if (retryAfter > 0) {
+		// Not audited: it changes nothing, and an attacker could otherwise fill the append-only log.
+		request.log.warn("login attempt refused: too many recent failures");
+		return reply.header("retry-after", retryAfter).code(429).send({ error: "too_many_attempts" });
+	}
+
+	const step = await checkCredentials(ctx.credentials, body);
+	if (step === null) {
+		ctx.throttle.recordFailure();
+		await audit.recordFailedLogin(ctx, request);
+		return reply.code(401).send({ error: "invalid_credentials" });
+	}
+	ctx.credentials.lastStep = step;
+	ctx.throttle.reset();
+	const { token, session } = await audit.openSession(ctx, request);
+	reply.header("set-cookie", cookies.sessionCookie(token, session.expiresAt));
+	return view(session);
+}
+
+async function currentSession(ctx: OperatorContext, request: FastifyRequest) {
+	const auth = requireSession(request);
+	const session = await ctx.sessions.resolve(ctx.handle.db, cookies.cookieToken(request));
+	if (!session) throw new Error(`session ${auth.sessionId} vanished mid-request`);
+	return view(session);
+}
+
 /** Single-operator login: password + TOTP, then an HTTP-only SameSite=Strict session cookie. */
 export function createOperatorAuth(options: OperatorAuthOptions): AuthModule {
-	const { handle, passwordHash, totpSecret } = options;
-	const sessions = options.sessions ?? new SessionStore();
-	const throttle = options.throttle ?? new LoginThrottle();
-	const now = options.now ?? Date.now;
-	// A code is good once. In memory: a restart inside one 30 s step is not worth a table.
-	let lastTotpStep = -1;
+	const ctx: OperatorContext = {
+		handle: options.handle,
+		credentials: {
+			passwordHash: options.passwordHash,
+			totpSecret: options.totpSecret,
+			now: options.now ?? Date.now,
+			lastStep: -1,
+		},
+		sessions: options.sessions ?? new SessionStore(),
+		throttle: options.throttle ?? new LoginThrottle(),
+	};
 
 	const authenticate: Authenticate = async (request) => {
-		const token = parseCookie(request.headers.cookie ?? "")[SESSION_COOKIE];
+		const token = cookies.cookieToken(request);
 		if (!token) return null;
-		const session = await sessions.resolve(handle.db, token);
+		const session = await ctx.sessions.resolve(ctx.handle.db, token);
 		if (!session) return null;
 		return {
-			actor: OPERATOR,
+			actor: audit.ACTORS.operator,
 			credential: { kind: "session", sessionId: session.id, csrfToken: session.csrfToken },
 		};
 	};
 
-	function setSessionCookie(reply: FastifyReply, token: string, expiresAt: Date) {
-		reply.header(
-			"set-cookie",
-			stringifySetCookie({
-				name: SESSION_COOKIE,
-				value: token,
-				httpOnly: true,
-				sameSite: "strict",
-				path: "/",
-				expires: expiresAt,
-			}),
+	const registerRoutes = (app: FastifyInstance): void => {
+		app.post("/auth/login", { config: { public: true } }, (request, reply) =>
+			login(ctx, request, reply),
 		);
-	}
-
-	const view = (session: ActiveSession): SessionView => ({
-		actor: { type: "operator", id: OPERATOR.id },
-		csrfToken: session.csrfToken,
-		expiresAt: session.expiresAt.toISOString(),
-	});
-
-	function registerRoutes(app: FastifyInstance): void {
-		app.post("/auth/login", { config: { public: true } }, async (request, reply) => {
-			const body = LoginRequest.parse(request.body);
-			const retryAfter = throttle.retryAfterSeconds();
-			if (retryAfter > 0) {
-				// Not audited: it changes nothing, and an attacker could otherwise fill the
-				// append-only log.
-				request.log.warn("login attempt refused: too many recent failures");
-				return reply
-					.header("retry-after", retryAfter)
-					.code(429)
-					.send({ error: "too_many_attempts" });
-			}
-
-			// Check both factors every time so the response and its timing do not say which failed.
-			const passwordOk = await verifyPassword(body.password, passwordHash);
-			const matched = verifyTotp(totpSecret, body.totpCode, now());
-			const step = matched !== null && matched > lastTotpStep ? matched : null;
-
-			if (!passwordOk || step === null) {
-				throttle.recordFailure();
-				await handle.db.insert(auditEvent).values({
-					actorType: AUTH_SYSTEM.type,
-					actorId: AUTH_SYSTEM.id,
-					action: "operator.login_failed",
-					requestId: request.id,
-				});
-				return reply.code(401).send({ error: "invalid_credentials" });
-			}
-
-			lastTotpStep = step;
-			throttle.reset();
-			const { token, session } = await handle.db.transaction(async (tx) => {
-				const created = await sessions.create(tx);
-				await tx.insert(auditEvent).values({
-					actorType: OPERATOR.type,
-					actorId: OPERATOR.id,
-					action: "operator.login",
-					subjectType: "operator_session",
-					subjectId: created.session.id,
-					requestId: request.id,
-				});
-				return created;
-			});
-			setSessionCookie(reply, token, session.expiresAt);
-			return view(session);
-		});
-
-		app.get("/auth/session", async (request): Promise<SessionView> => {
-			const auth = requireSession(request);
-			const session = await sessions.resolve(handle.db, cookieToken(request));
-			if (!session) throw new Error(`session ${auth.sessionId} vanished mid-request`);
-			return view(session);
-		});
-
+		app.get("/auth/session", (request): Promise<SessionView> => currentSession(ctx, request));
 		app.post("/auth/logout", async (request, reply) => {
-			const auth = requireSession(request);
-			await handle.db.transaction(async (tx) => {
-				await sessions.revoke(tx, auth.sessionId);
-				await tx.insert(auditEvent).values({
-					actorType: OPERATOR.type,
-					actorId: OPERATOR.id,
-					action: "operator.logout",
-					subjectType: "operator_session",
-					subjectId: auth.sessionId,
-					requestId: request.id,
-				});
+			await audit.closeSession(ctx, {
+				sessionId: requireSession(request).sessionId,
+				request,
 			});
-			reply.header(
-				"set-cookie",
-				stringifySetCookie({
-					name: SESSION_COOKIE,
-					value: "",
-					httpOnly: true,
-					sameSite: "strict",
-					path: "/",
-					expires: new Date(0),
-				}),
-			);
+			reply.header("set-cookie", cookies.sessionCookie("", new Date(0)));
 			return reply.code(204).send();
 		});
-	}
-
+	};
 	return { authenticate, registerRoutes };
-}
-
-function cookieToken(request: FastifyRequest): string {
-	return parseCookie(request.headers.cookie ?? "")[SESSION_COOKIE] ?? "";
 }
 
 function requireSession(request: FastifyRequest) {
