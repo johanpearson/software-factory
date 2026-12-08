@@ -51,6 +51,12 @@ export function listFiles(repo: Repo): RepoPath[] {
 	return [...new Set(lines(out))].sort();
 }
 
+/** Tracked files under the repo's roots as they were at `commit`. */
+export function listFilesAt(repo: Repo, commit: Revision): RepoPath[] {
+	const out = git(repo, ["ls-tree", "-r", "--name-only", commit, "--", ...repo.roots]);
+	return lines(out).sort();
+}
+
 /**
  * Files that differ between `base` and the working tree. A rename keeps its old path, so moving
  * a file keeps its score; deleted files are left out; untracked files count as new.
