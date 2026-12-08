@@ -1,8 +1,10 @@
 import { RunDetail as RunDetailView } from "@factory/contracts";
-import { z } from "zod";
 import { apiGet } from "../api.ts";
 import { useResource } from "../resource.ts";
-import { ArtefactList, Loadable, Time } from "./parts.tsx";
+import { AgentResult } from "./AgentResult.tsx";
+import { ArtefactList } from "./ArtefactList.tsx";
+import { Loadable } from "./Loadable.tsx";
+import { Time } from "./Time.tsx";
 
 export function RunDetail({ id }: { id: string }) {
 	const { state } = useResource(() => apiGet(`/runs/${id}`, RunDetailView));
@@ -61,17 +63,5 @@ export function RunDetail({ id }: { id: string }) {
 				)}
 			</Loadable>
 		</section>
-	);
-}
-
-/** The agent's final message, when the worker reported one. Shown as text, never as markup. */
-function AgentResult({ output }: { output: unknown }) {
-	const parsed = z.object({ result: z.string() }).safeParse(output);
-	if (!parsed.success) return null;
-	return (
-		<details>
-			<summary>Agent result</summary>
-			<pre>{parsed.data.result}</pre>
-		</details>
 	);
 }

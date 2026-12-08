@@ -1,8 +1,10 @@
 import { Overview as OverviewView } from "@factory/contracts";
 import { apiGet } from "../api.ts";
 import { useResource } from "../resource.ts";
-import { Loadable, Time } from "./parts.tsx";
-import { money, tokens } from "./usage-format.ts";
+import { Loadable } from "./Loadable.tsx";
+import { money } from "./money.ts";
+import { Time } from "./Time.tsx";
+import { tokens } from "./tokens.ts";
 
 export function Overview() {
 	const { state } = useResource(() => apiGet("/overview", OverviewView));

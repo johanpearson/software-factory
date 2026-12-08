@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { currentTotp, PASSWORD } from "./login.ts";
 
 // A TOTP code works once, so the whole file signs in once and its tests share the page.
@@ -17,8 +17,25 @@ test.afterAll(async () => {
 	await page.close();
 });
 
+const expectRow = (name: RegExp) => expect(page.getByRole("row", { name })).toBeVisible();
+const goTo = (name: string) => page.getByRole("link", { name }).click();
+
+/** The document, the agent's account and the pull request link, all readable on the card. */
+async function expectAssessmentReadable(card: Locator) {
+	await expect(card.getByRole("heading", { name: "E2E assessment" })).toBeVisible();
+	await expect(card).toContainText("The case for it.");
+	// The agent's own account, and the pull request where the diff can be read.
+	await expect(card).toContainText("Pursue: the gap is real.");
+	await expect(
+		card.getByRole("link", { name: "Review the diff in the pull request" }),
+	).toHaveAttribute("href", "https://github.com/e2e/incubator/pull/1");
+	// The front matter is shown as a line, not as markdown.
+	await expect(card).toContainText("Verdict: pursue · Score: 72");
+	await expect(card.getByRole("link", { name: /Commit aaaaaaaaaaaa/ })).toBeVisible();
+}
+
 test("operator captures an idea and starts its assessment", async () => {
-	await page.getByRole("link", { name: "Ideas" }).click();
+	await goTo("Ideas");
 	await expect(page.getByText("No ideas yet.")).toBeVisible();
 
 	await page.getByLabel("Title").fill("Issue picker");
@@ -30,12 +47,12 @@ test("operator captures an idea and starts its assessment", async () => {
 	await expect(page.getByRole("heading", { name: "Issue picker" })).toBeVisible();
 	await expect(page.getByText("Status: captured")).toBeVisible();
 	await page.getByRole("button", { name: "Start opportunity assessment" }).click();
-	await page.getByRole("link", { name: "Open the assessment run" }).click();
+	await goTo("Open the assessment run");
 	await expect(page.getByRole("heading", { name: "opportunity.assess v2" })).toBeVisible();
 
 	// The list shows the idea as assessing.
-	await page.getByRole("link", { name: "Ideas" }).click();
-	await expect(page.getByRole("row", { name: /Issue picker\s+assessing/ })).toBeVisible();
+	await goTo("Ideas");
+	await expectRow(/Issue picker\s+assessing/);
 });
 
 test("operator signs in, finds the run, approves it with a reason", async () => {
@@ -46,24 +63,15 @@ test("operator signs in, finds the run, approves it with a reason", async () => 
 	await expect(page.getByRole("link", { name: "2 pending approvals" })).toBeVisible();
 
 	// The seeded run waits at its approval.
-	await page.getByRole("link", { name: "Runs" }).click();
+	await goTo("Runs");
 	await expect(page.getByRole("link", { name: "e2e.brief v1" })).toBeVisible();
-	await expect(page.getByRole("row", { name: /e2e\.brief v1\s+waiting_approval/ })).toBeVisible();
+	await expectRow(/e2e\.brief v1\s+waiting_approval/);
 
-	await page.getByRole("link", { name: "Approvals" }).click();
+	await goTo("Approvals");
 
 	// The operator reads the document on the card before deciding, and it is rendered, not run.
 	const assessmentCard = page.getByRole("article", { name: "Accept the e2e opportunity" });
-	await expect(assessmentCard.getByRole("heading", { name: "E2E assessment" })).toBeVisible();
-	await expect(assessmentCard).toContainText("The case for it.");
-	// The agent's own account, and the pull request where the diff can be read.
-	await expect(assessmentCard).toContainText("Pursue: the gap is real.");
-	await expect(
-		assessmentCard.getByRole("link", { name: "Review the diff in the pull request" }),
-	).toHaveAttribute("href", "https://github.com/e2e/incubator/pull/1");
-	// The front matter is shown as a line, not as markdown.
-	await expect(assessmentCard).toContainText("Verdict: pursue · Score: 72");
-	await expect(assessmentCard.getByRole("link", { name: /Commit aaaaaaaaaaaa/ })).toBeVisible();
+	await expectAssessmentReadable(assessmentCard);
 	await expect(page).toHaveTitle(/^(?!pwned)/);
 	await assessmentCard.getByLabel("Reason").fill("Reads well");
 	await assessmentCard.getByRole("button", { name: "Approve" }).click();
@@ -81,8 +89,8 @@ test("operator signs in, finds the run, approves it with a reason", async () => 
 	await expect(page.getByText("Nothing is waiting for you.")).toBeVisible();
 
 	// The run finished, and its timeline says who decided.
-	await page.getByRole("link", { name: "Runs" }).click();
-	await page.getByRole("link", { name: "e2e.brief v1" }).click();
+	await goTo("Runs");
+	await goTo("e2e.brief v1");
 	await expect(page.getByText("Status: succeeded")).toBeVisible();
 	await expect(page.getByText("approval.decided")).toBeVisible();
 });
@@ -104,8 +112,8 @@ test("a run that hit the usage limit shows its paused attempt and the reason", a
 	await page.goto("/#/overview");
 	await expect(page.getByRole("status")).toContainText("Subscription paused until");
 
-	await page.getByRole("link", { name: "Runs" }).click();
-	await page.getByRole("link", { name: "e2e.paused v1" }).click();
+	await goTo("Runs");
+	await goTo("e2e.paused v1");
 
 	const timeline = page.getByRole("list", { name: "Step timeline" });
 	await expect(timeline).toContainText(

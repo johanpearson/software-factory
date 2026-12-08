@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { MarkdownBody } from "./ArtefactView.tsx";
+import { MarkdownBody } from "./MarkdownBody.tsx";
 
 const html = (text: string) => renderToStaticMarkup(<MarkdownBody text={text} />);
 
