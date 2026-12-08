@@ -284,7 +284,7 @@ function duplicateFindings(metrics: FileMetrics): Finding[] {
 		rule: "duplicated-code",
 		line: copy.line,
 		penalty: 0.4,
-		message: `${describeCopy(copy)} with only names or values changed`,
+		message: describeCopy(copy),
 	}));
 }
 
@@ -294,8 +294,13 @@ function isLargeEnough(copy: Duplicate): boolean {
 }
 
 function describeCopy({ kind, name, lines, original }: Duplicate): string {
-	if (kind === "function") return `${name} repeats ${original.name} (line ${original.line})`;
-	return `${name}: ${lines} line(s) repeat code in ${original.name} (line ${original.line})`;
+	const at = `${original.name} (line ${original.line})`;
+	if (kind === "outline") return `${name} has the same outline and size as ${at}`;
+	const what =
+		kind === "function"
+			? `${name} repeats ${at}`
+			: `${name}: ${lines} line(s) repeat code in ${at}`;
+	return `${what} with only names or values changed`;
 }
 
 function testFindings(metrics: FileMetrics): Finding[] {

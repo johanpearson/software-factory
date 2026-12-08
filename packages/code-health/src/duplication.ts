@@ -31,6 +31,11 @@ interface Shaped {
 	nodes: number;
 }
 
+/** Shapes cut off at a depth depend on where the walk started, so they are not remembered. */
+const FORGETFUL = { get: (): Shaped | undefined => undefined, set: (): void => {} };
+
+const NO_BAND = (): string => "";
+
 const NAMES = new Set(["Identifier", "PrivateIdentifier"]);
 
 /**
@@ -38,17 +43,20 @@ const NAMES = new Set(["Identifier", "PrivateIdentifier"]);
  * literal values. Two subtrees get the same number when they have the same shape. Each node is
  * shaped once, so shaping every statement in a file is linear in its size.
  */
-function shaper(blank: Blanking): (node: Node) => Shaped {
+export function shaper(
+	blank: Blanking,
+	maxDepth = Number.POSITIVE_INFINITY,
+): (node: Node) => Shaped {
 	const ids = new Map<string, number>();
-	const known = new WeakMap<Node, Shaped>();
+	const memo = maxDepth === Number.POSITIVE_INFINITY ? new WeakMap<Node, Shaped>() : FORGETFUL;
 	const keepsNames = blank === "literals";
-	const shape = (node: Node, isProperty: boolean): Shaped => {
-		const seen = known.get(node);
+	const shape = (node: Node, isProperty: boolean, depth: number): Shaped => {
+		const seen = memo.get(node);
 		if (seen) return seen;
 		const parts = ownParts(node, isProperty || keepsNames);
 		let nodes = 1;
-		for (const { key, child } of childEntries(node)) {
-			const inner = shape(child, isPropertyName(node, key));
+		for (const { key, child } of depth >= maxDepth ? [] : childEntries(node)) {
+			const inner = shape(child, isPropertyName(node, key), depth + 1);
 			parts.push(`${key}:${inner.id}`);
 			nodes += inner.nodes;
 		}
@@ -56,10 +64,10 @@ function shaper(blank: Blanking): (node: Node) => Shaped {
 		const id = ids.get(text) ?? ids.size;
 		ids.set(text, id);
 		const shaped = { id, nodes };
-		known.set(node, shaped);
+		memo.set(node, shaped);
 		return shaped;
 	};
-	return (node) => shape(node, false);
+	return (node) => shape(node, false, 0);
 }
 
 /** What a node says about itself: its type, any operator, and its name if names are kept. */
@@ -80,6 +88,10 @@ function childEntries(node: Node): { key: string; child: Node }[] {
 export interface Shape<T> {
 	of: (item: T) => Node[];
 	blank: Blanking;
+	/** Compare only this many levels down; deeper nodes are ignored. Left out: the whole tree. */
+	depth?: number;
+	/** Items only match when this is equal too, such as a size band. */
+	band?: (item: T) => string;
 }
 
 export interface Copy<T> {
@@ -91,11 +103,11 @@ export interface Copy<T> {
 
 /** Each item with the same shape as an earlier item, paired with the first item of that shape. */
 export function findCopies<T>(items: T[], shape: Shape<T>): Copy<T>[] {
-	const shapeOf = shaper(shape.blank);
+	const shapeOf = shaper(shape.blank, shape.depth);
 	const firsts = new Map<string, T>();
 	return items.flatMap((item) => {
 		const shaped = shape.of(item).map(shapeOf);
-		const key = shaped.map((s) => s.id).join(",");
+		const key = [...shaped.map((s) => s.id), (shape.band ?? NO_BAND)(item)].join(",");
 		const nodes = shaped.reduce((sum, s) => sum + s.nodes, 0);
 		const original = firsts.get(key);
 		if (original === undefined) {
