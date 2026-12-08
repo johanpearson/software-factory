@@ -6,9 +6,12 @@ type Outcome = (typeof approvalOutcomes)[number];
 
 export function DecisionForm({
 	approvalId,
+	againstVerdict = false,
 	onDecided,
 }: {
 	approvalId: string;
+	/** The assessment says park or drop. Approving is still allowed; the reason says why. */
+	againstVerdict?: boolean;
 	onDecided: () => void;
 }) {
 	const [reason, setReason] = useState("");
@@ -17,7 +20,11 @@ export function DecisionForm({
 
 	async function decide(decision: Outcome) {
 		if (reason.trim() === "") {
-			setMessage("A decision needs a reason.");
+			setMessage(
+				againstVerdict && decision === "approved"
+					? "Approving against the verdict needs a reason."
+					: "A decision needs a reason.",
+			);
 			return;
 		}
 		setBusy(true);

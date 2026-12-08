@@ -210,6 +210,46 @@ describe("deciding the opportunity acceptance gate", () => {
 		]);
 	});
 
+	describe("approving against the verdict (#122)", () => {
+		const decidedAudit = async (g: { approvalId: string }) =>
+			(
+				await db.query(
+					"select data from audit_event where action = 'approval.decided' and subject_id = $1",
+					[g.approvalId],
+				)
+			).rows[0].data;
+
+		it.each(["drop", "park"])(
+			"records the reason and the %s verdict it overrides",
+			async (verdict) => {
+				const g = await atGate(doc(`verdict: ${verdict}\nscore: 15`));
+				await engine.approvals.decide(
+					g.approvalId,
+					{ decision: "approved", reason: "Strategic" },
+					operator,
+				);
+				expect(await ideaRow(g)).toEqual({ status: "accepted", verdict, score: 15 });
+				const { rows } = await db.query("select decision_reason from approval where id = $1", [
+					g.approvalId,
+				]);
+				expect(rows[0].decision_reason).toBe("Strategic");
+				expect(await decidedAudit(g)).toMatchObject({
+					reason: "Strategic",
+					againstVerdict: verdict,
+				});
+			},
+		);
+
+		it("does not flag a pursue verdict, or a rejection of a drop", async () => {
+			const pursue = await atGate(doc("verdict: pursue\nscore: 80"));
+			await decide(pursue, "approved");
+			expect(await decidedAudit(pursue)).not.toHaveProperty("againstVerdict");
+			const drop = await atGate(doc("verdict: drop\nscore: 10"));
+			await decide(drop, "rejected");
+			expect(await decidedAudit(drop)).not.toHaveProperty("againstVerdict");
+		});
+	});
+
 	describe("when the document cannot be trusted", () => {
 		it("refuses to approve a document without valid front matter, and decides nothing", async () => {
 			const g = await atGate(doc("verdict: maybe\nscore: 50"));

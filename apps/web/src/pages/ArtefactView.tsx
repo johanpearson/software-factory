@@ -10,18 +10,9 @@ import { MarkdownBody } from "./MarkdownBody.tsx";
 
 const FRONT_MATTER = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/;
 
-/**
- * An assessment's front matter is data for the engine, not prose: show its numbers on one line and
- * the rest as markdown. A file whose front matter does not parse is shown whole, so the defect is
- * visible to the operator instead of hidden.
- */
-function splitAssessment(content: string): { summary: string | null; body: string } {
-	const parsed = parseAssessmentFrontMatter(content);
-	if (!parsed.ok) return { summary: null, body: content };
-	return {
-		summary: `Verdict: ${parsed.value.verdict} · Score: ${parsed.value.score}`,
-		body: content.replace(FRONT_MATTER, ""),
-	};
+/** The front matter is data for the engine, shown in the card's verdict banner, not as prose. */
+function withoutFrontMatter(content: string): string {
+	return parseAssessmentFrontMatter(content).ok ? content.replace(FRONT_MATTER, "") : content;
 }
 
 /**
@@ -47,21 +38,11 @@ export function ArtefactView({ artefact }: { artefact: BoundArtefact }) {
 				</a>
 			</p>
 			<Loadable state={state}>
-				{({ content }) => {
-					const { summary, body } = splitAssessment(content);
-					return (
-						<>
-							{summary && (
-								<p>
-									<strong>{summary}</strong>
-								</p>
-							)}
-							<div className="markdown">
-								<MarkdownBody text={body} />
-							</div>
-						</>
-					);
-				}}
+				{({ content }) => (
+					<div className="markdown">
+						<MarkdownBody text={withoutFrontMatter(content)} />
+					</div>
+				)}
 			</Loadable>
 		</section>
 	);
