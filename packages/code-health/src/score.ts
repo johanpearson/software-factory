@@ -22,13 +22,15 @@ const SATURATION = 12;
 
 export const LIMITS = {
 	cognitive: 15,
-	cyclomatic: 10,
+	cyclomatic: 8,
 	functionLines: 50,
 	functionLinesHeavy: 80,
+	/** A named function with its nested functions included, as CodeScene measures it. */
+	functionSpan: 70,
 	nesting: 3,
 	params: 4,
 	bumps: 1,
-	conditionOperators: 3,
+	conditionOperators: 2,
 	stringParamsMin: 6,
 	stringShare: 0.5,
 	primitiveParamsMin: 4,
@@ -36,7 +38,37 @@ export const LIMITS = {
 	fileLines: 400,
 	namedFunctions: 30,
 	assertionBlock: 6,
+	brainCallers: 2,
+	brainClassFunctions: 15,
+	cohesionGroups: 1,
+	duplicateNodes: 20,
+	duplicateAssertions: 3,
 } as const;
+
+/** A declared or named function that no named function encloses: CodeScene's unit of measure. */
+function isOutermostNamed(fn: FunctionMetrics): boolean {
+	return fn.named && !fn.insideNamed;
+}
+
+/** A large file with many functions, built around at least one brain method. */
+function isBrainClass(metrics: FileMetrics): boolean {
+	const large =
+		metrics.lines > LIMITS.fileLines && metrics.namedFunctions > LIMITS.brainClassFunctions;
+	return large && metrics.functions.some(isBrainMethod);
+}
+
+/**
+ * Long, complex and deeply nested, and used by other functions in the file: the function the
+ * module's behaviour hangs on, so every change goes through it.
+ */
+export function isBrainMethod(fn: FunctionMetrics): boolean {
+	return (
+		fn.lines > LIMITS.functionLines &&
+		fn.cognitive > LIMITS.cognitive &&
+		fn.maxNesting >= LIMITS.nesting &&
+		fn.callers >= LIMITS.brainCallers
+	);
+}
 
 /** What a rule reports; the caller adds the rule name and, by default, the line. */
 type Hit = { penalty: number; message: string } | undefined;
@@ -49,20 +81,32 @@ const FUNCTION_RULES: Record<string, (fn: FunctionMetrics) => Hit> = {
 					message: `cognitive complexity ${fn.cognitive} (limit ${LIMITS.cognitive})`,
 				}
 			: undefined,
+	// A named function carries the complexity of the closures inside it, as in CodeScene, so the
+	// closures are not scored again. Callbacks such as describe(...) count only their own.
 	"cyclomatic-complexity": (fn) =>
-		fn.cyclomatic > LIMITS.cyclomatic
+		!fn.insideNamed && fn.cyclomaticTotal > LIMITS.cyclomatic
 			? {
-					penalty: 0.3 + 0.03 * (fn.cyclomatic - LIMITS.cyclomatic),
-					message: `cyclomatic complexity ${fn.cyclomatic} (limit ${LIMITS.cyclomatic})`,
+					penalty: 0.3 + 0.03 * (fn.cyclomaticTotal - LIMITS.cyclomatic),
+					message: `cyclomatic complexity ${fn.cyclomaticTotal}${fn.cyclomaticTotal > fn.cyclomatic ? " with its nested functions" : ""} (limit ${LIMITS.cyclomatic})`,
 				}
 			: undefined,
 	"large-method": (fn) => {
-		if (fn.lines <= LIMITS.functionLines) return undefined;
-		const heavy = fn.lines > LIMITS.functionLinesHeavy;
-		return {
-			penalty: heavy ? 0.8 + 0.01 * (fn.lines - LIMITS.functionLinesHeavy) : 0.3,
-			message: `${fn.lines} lines (limit ${LIMITS.functionLines}, heavier over ${LIMITS.functionLinesHeavy})`,
-		};
+		if (fn.lines > LIMITS.functionLines) {
+			const heavy = fn.lines > LIMITS.functionLinesHeavy;
+			return {
+				penalty: heavy ? 0.8 + 0.01 * (fn.lines - LIMITS.functionLinesHeavy) : 0.3,
+				message: `${fn.lines} lines (limit ${LIMITS.functionLines}, heavier over ${LIMITS.functionLinesHeavy})`,
+			};
+		}
+		// A factory made of small closures is still one long function to read. Callbacks such as
+		// describe(...) are left out: their nested functions are the tests.
+		if (isOutermostNamed(fn) && fn.span > LIMITS.functionSpan) {
+			return {
+				penalty: 0.3,
+				message: `${fn.span} lines with its nested functions (limit ${LIMITS.functionSpan})`,
+			};
+		}
+		return undefined;
 	},
 	"deep-nesting": (fn) =>
 		fn.maxNesting > LIMITS.nesting
@@ -76,6 +120,13 @@ const FUNCTION_RULES: Record<string, (fn: FunctionMetrics) => Hit> = {
 			? {
 					penalty: 0.2 * (fn.params - LIMITS.params),
 					message: `${fn.params} parameters (limit ${LIMITS.params})`,
+				}
+			: undefined,
+	"brain-method": (fn) =>
+		isBrainMethod(fn)
+			? {
+					penalty: 1,
+					message: `brain method: ${fn.lines} lines, cognitive complexity ${fn.cognitive}, nested ${fn.maxNesting} deep, used by ${fn.callers} other functions`,
 				}
 			: undefined,
 	"bumpy-road": (fn) =>
@@ -100,6 +151,20 @@ const FILE_RULES: Record<string, (metrics: FileMetrics) => Hit> = {
 			? {
 					penalty: 0.5 + 0.01 * (m.namedFunctions - LIMITS.namedFunctions),
 					message: `${m.namedFunctions} named functions (limit ${LIMITS.namedFunctions})`,
+				}
+			: undefined,
+	"brain-class": (m) =>
+		isBrainClass(m)
+			? {
+					penalty: 1,
+					message: `brain class: ${m.lines} lines and ${m.namedFunctions} named functions around a brain method`,
+				}
+			: undefined,
+	"low-cohesion": (m) =>
+		m.cohesion > LIMITS.cohesionGroups
+			? {
+					penalty: 0.2 * (m.cohesion - LIMITS.cohesionGroups),
+					message: `${m.cohesion} unrelated groups of functions (LCOM4; limit ${LIMITS.cohesionGroups})`,
 				}
 			: undefined,
 	// Across the file, not per function: one function taking two ids is normal; a module whose
@@ -153,6 +218,7 @@ export function scoreFile(metrics: FileMetrics, options: { test: boolean }): Fil
 	const findings = [
 		...metrics.functions.flatMap(functionFindings),
 		...collect(FILE_RULES, metrics, { line: 1, prefix: "" }),
+		...duplicateFindings(metrics),
 		...(options.test ? testFindings(metrics) : []),
 	].sort((a, b) => a.line - b.line || a.rule.localeCompare(b.rule));
 	const total = findings.reduce((sum, f) => sum + f.penalty, 0);
@@ -184,8 +250,19 @@ function functionFindings(fn: FunctionMetrics): Finding[] {
 	return [...collect(FUNCTION_RULES, fn, { line: fn.line, prefix: `${fn.name}: ` }), ...conditions];
 }
 
+function duplicateFindings(metrics: FileMetrics): Finding[] {
+	return metrics.duplicates
+		.filter((copy) => copy.nodes >= LIMITS.duplicateNodes)
+		.map((copy) => ({
+			rule: "duplicated-code",
+			line: copy.line,
+			penalty: 0.4,
+			message: `${copy.name} repeats ${copy.original.name} (line ${copy.original.line}) with only names or values changed`,
+		}));
+}
+
 function testFindings(metrics: FileMetrics): Finding[] {
-	return metrics.assertionBlocks
+	const large = metrics.assertionBlocks
 		.filter((block) => block.length > LIMITS.assertionBlock)
 		.map((block) => ({
 			rule: "large-assertion-block",
@@ -193,4 +270,17 @@ function testFindings(metrics: FileMetrics): Finding[] {
 			penalty: 0.2,
 			message: `${block.length} consecutive assertions (limit ${LIMITS.assertionBlock})`,
 		}));
+	const repeated = metrics.assertionBlocks.flatMap(({ line, length, copyOf }) =>
+		copyOf !== undefined && length >= LIMITS.duplicateAssertions
+			? [
+					{
+						rule: "duplicated-assertion-block",
+						line,
+						penalty: 0.2,
+						message: `${length} assertions that repeat the block at line ${copyOf} with only values changed`,
+					},
+				]
+			: [],
+	);
+	return [...large, ...repeated];
 }

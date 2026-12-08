@@ -48,6 +48,11 @@ describe("cyclomatic complexity", () => {
 		// 1 + if + while + two cases + ternary + ||
 		expect(fn.cyclomatic).toBe(7);
 	});
+
+	it("counts throw and each optional chain as CodeScene does, but not ??", () => {
+		// 1 + if + ?. chain + throw
+		expect(only("function f(a) { if (a?.b?.c) throw a; return a ?? 1; }").cyclomatic).toBe(4);
+	});
 });
 
 describe("nesting and bumpy road", () => {

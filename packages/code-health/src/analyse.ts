@@ -1,13 +1,25 @@
 // Turns one source file into the measurements the rules score. Pure: source text in, metrics out.
 import { parseSync } from "oxc-parser";
-import { children, isElseIf, isFunction, LOOP_TYPES, type Node, opensNesting } from "./ast.ts";
+import { type AssertionBlock, findAssertionBlocks } from "./assertions.ts";
+import {
+	children,
+	isElseIf,
+	isFunction,
+	LOOP_TYPES,
+	type Node,
+	opensNesting,
+	referencedNames,
+} from "./ast.ts";
+import { cohesion } from "./cohesion.ts";
 import {
 	branchCondition,
 	type ConditionInfo,
 	cognitiveComplexity,
 	countBumps,
 } from "./complexity.ts";
+import { findCopies } from "./duplication.ts";
 
+export type { AssertionBlock } from "./assertions.ts";
 export type { Node } from "./ast.ts";
 export type { ConditionInfo } from "./complexity.ts";
 
@@ -16,6 +28,10 @@ export interface FunctionMetrics {
 	line: number;
 	/** Lines the function spans, minus lines of functions nested inside it. */
 	lines: number;
+	/** Lines the function spans, nested functions included. */
+	span: number;
+	/** Declared, a method or bound to a name; false for a callback. */
+	named: boolean;
 	params: number;
 	stringParams: number;
 	/** Parameters with a written type annotation. */
@@ -24,16 +40,31 @@ export interface FunctionMetrics {
 	primitiveParams: number;
 	cognitive: number;
 	cyclomatic: number;
+	/**
+	 * For an outermost named function, its cyclomatic complexity with its nested functions folded
+	 * in, as CodeScene measures it; for any other function, its own.
+	 */
+	cyclomaticTotal: number;
+	/** Nested inside a named function, which carries its complexity. */
+	insideNamed: boolean;
 	/** Deepest nesting of control structures; `else if` does not add a level. */
 	maxNesting: number;
 	/** Top-level statements of the body that nest control structures two or more deep. */
 	bumps: number;
 	conditions: ConditionInfo[];
+	/** Other functions in the file that use this one by name. */
+	callers: number;
 }
 
-export interface AssertionBlock {
+/** A function that repeats an earlier one in the file with only names or values changed. */
+export interface Duplicate {
+	name: string;
 	line: number;
-	length: number;
+	/** Lines the copy spans, nested functions included. */
+	lines: number;
+	/** Syntax-tree nodes in the copy: its size, whatever the formatting. */
+	nodes: number;
+	original: { name: string; line: number };
 }
 
 export interface FileMetrics {
@@ -41,6 +72,9 @@ export interface FileMetrics {
 	functions: FunctionMetrics[];
 	/** Functions with a name of their own: declarations, methods and named function values. */
 	namedFunctions: number;
+	/** LCOM4: unrelated groups among the module's functions, classes and top-level code. */
+	cohesion: number;
+	duplicates: Duplicate[];
 	/** Runs of consecutive `expect(...)` statements. */
 	assertionBlocks: AssertionBlock[];
 }
@@ -54,9 +88,24 @@ export function analyse(filename: string, source: string): FileMetrics {
 	if (result.errors.length > 0) {
 		throw new ParseError(`${filename}: ${result.errors[0]?.message ?? "cannot parse"}`);
 	}
+	const program = result.program as unknown as Node;
+	const lineOf = lineIndex(source);
+	const found = findFunctions(program, lineOf);
+	const text = source.endsWith("\n") ? source.slice(0, -1) : source;
+	return {
+		lines: text === "" ? 0 : text.split("\n").length,
+		functions: found.map((fn) => ({ ...fn.metrics, callers: callersOf(fn, found) })),
+		namedFunctions: found.filter((fn) => fn.ownName !== undefined).length,
+		cohesion: cohesion(program),
+		duplicates: findDuplicates(found, lineOf),
+		assertionBlocks: findAssertionBlocks(program, lineOf),
+	};
+}
+
+function lineIndex(source: string): (offset: number) => number {
 	const lineStarts = [0];
 	for (let i = 0; i < source.length; i++) if (source[i] === "\n") lineStarts.push(i + 1);
-	const lineOf = (offset: number): number => {
+	return (offset) => {
 		let lo = 0;
 		let hi = lineStarts.length - 1;
 		while (lo < hi) {
@@ -66,30 +115,84 @@ export function analyse(filename: string, source: string): FileMetrics {
 		}
 		return lo + 1;
 	};
+}
 
-	const functions: FunctionMetrics[] = [];
-	let namedFunctions = 0;
-	const visit = (node: Node, parent: Node | undefined, outer: string | undefined): void => {
-		let inside = outer;
+/** A function found in the file, before callers are counted across the file. */
+interface Found {
+	node: Node;
+	/** The name other code can use it by; undefined for a callback. */
+	ownName: string | undefined;
+	/** Names its own body reads, nested functions left out. */
+	uses: Set<string>;
+	metrics: Omit<FunctionMetrics, "callers">;
+}
+
+function findFunctions(program: Node, lineOf: (offset: number) => number): Found[] {
+	const found: Found[] = [];
+	const visit = (node: Node, at: Context): void => {
+		let next: Context = { ...at, parent: node };
 		if (isFunction(node)) {
-			const name = functionName(node, parent);
-			if (name.named) namedFunctions++;
-			// An unnamed callback is reported under the function that contains it.
-			inside = name.named || !outer ? name.text : `${outer} › ${name.text}`;
-			functions.push(measureFunction(node, inside, lineOf));
+			const fn = foundFunction(node, at, lineOf);
+			found.push(fn);
+			if (at.root) at.root.metrics.cyclomaticTotal += fn.metrics.cyclomatic - 1;
+			const root = at.root ?? (fn.ownName === undefined ? undefined : fn);
+			next = { parent: node, outer: fn.metrics.name, root };
 		}
-		for (const child of children(node)) visit(child, node, inside);
+		for (const child of children(node)) visit(child, next);
 	};
-	const program = result.program as unknown as Node;
-	visit(program, undefined, undefined);
+	visit(program, {});
+	return found;
+}
 
-	const text = source.endsWith("\n") ? source.slice(0, -1) : source;
+/** Where the walk is: the parent node, the enclosing function's name, and the outermost named function. */
+interface Context {
+	parent?: Node;
+	outer?: string;
+	root?: Found | undefined;
+}
+
+function foundFunction(node: Node, at: Context, lineOf: (offset: number) => number): Found {
+	const name = functionName(node, at.parent);
+	// An unnamed callback is reported under the function that contains it.
+	const display = name.named || !at.outer ? name.text : `${at.outer} › ${name.text}`;
+	const metrics = measureFunction(node, display, lineOf);
 	return {
-		lines: text === "" ? 0 : text.split("\n").length,
-		functions,
-		namedFunctions,
-		assertionBlocks: findAssertionBlocks(program, lineOf),
+		node,
+		ownName: name.named ? name.text : undefined,
+		uses: referencedNames(node.body as Node, { nested: false }),
+		metrics: {
+			...metrics,
+			named: name.named,
+			cyclomaticTotal: metrics.cyclomatic,
+			insideNamed: at.root !== undefined,
+		},
 	};
+}
+
+function callersOf(fn: Found, all: Found[]): number {
+	const name = fn.ownName;
+	if (name === undefined) return 0;
+	return all.filter((other) => other !== fn && other.uses.has(name)).length;
+}
+
+/** Copies of an earlier function. A copy inside a reported copy is not reported again. */
+function findDuplicates(found: Found[], lineOf: (offset: number) => number): Duplicate[] {
+	const shape = { of: (fn: Found) => [fn.node], blank: "names-and-literals" } as const;
+	const reported: Node[] = [];
+	return findCopies(found, shape).flatMap(({ copy, original, nodes }) => {
+		const { node, metrics } = copy;
+		if (reported.some((outer) => outer.start <= node.start && node.end <= outer.end)) return [];
+		reported.push(node);
+		return [
+			{
+				name: metrics.name,
+				line: metrics.line,
+				lines: lineOf(node.end) - metrics.line + 1,
+				nodes,
+				original: { name: original.metrics.name, line: original.metrics.line },
+			},
+		];
+	});
 }
 
 const NAMING_PARENTS: Record<string, string> = {
@@ -130,7 +233,7 @@ function measureFunction(
 	fn: Node,
 	name: string,
 	lineOf: (offset: number) => number,
-): FunctionMetrics {
+): Omit<FunctionMetrics, "callers" | "named" | "cyclomaticTotal" | "insideNamed"> {
 	const params = (fn.params as Node[]).map(unwrapParam);
 	const body = fn.body as Node;
 	let nestedLines = 0;
@@ -158,6 +261,7 @@ function measureFunction(
 		name,
 		line: lineOf(fn.start),
 		lines: span - nestedLines,
+		span,
 		params: params.length,
 		stringParams: params.filter(isStringTyped).length,
 		typedParams: params.filter((p) => annotatedType(p) !== undefined).length,
@@ -193,43 +297,21 @@ function isStringTyped(param: Node): boolean {
 	return annotatedType(param) === "TSStringKeyword";
 }
 
+/**
+ * Counted as CodeScene counts them, fitted on 19 functions it measured: `throw` and each `?.`
+ * chain add a path, `??` does not.
+ */
+const PATH_TYPES = new Set([
+	...LOOP_TYPES,
+	"IfStatement",
+	"ConditionalExpression",
+	"CatchClause",
+	"ThrowStatement",
+	"ChainExpression",
+]);
+
 function addsPath(node: Node): boolean {
-	if (node.type === "IfStatement" || node.type === "ConditionalExpression") return true;
-	if (node.type === "CatchClause" || LOOP_TYPES.has(node.type)) return true;
 	if (node.type === "SwitchCase") return node.test != null;
-	if (node.type === "LogicalExpression") return true;
-	return false;
-}
-
-function findAssertionBlocks(program: Node, lineOf: (offset: number) => number): AssertionBlock[] {
-	const blocks: AssertionBlock[] = [];
-	const visit = (node: Node): void => {
-		const statements =
-			node.type === "BlockStatement" || node.type === "Program" ? (node.body as Node[]) : [];
-		let run: Node[] = [];
-		const flush = () => {
-			if (run.length > 1 && run[0]) blocks.push({ line: lineOf(run[0].start), length: run.length });
-			run = [];
-		};
-		for (const statement of statements) {
-			if (isAssertion(statement)) run.push(statement);
-			else flush();
-		}
-		flush();
-		for (const child of children(node)) visit(child);
-	};
-	visit(program);
-	return blocks;
-}
-
-/** An expression statement whose call chain starts at `expect(...)`, awaited or not. */
-function isAssertion(statement: Node): boolean {
-	if (statement.type !== "ExpressionStatement") return false;
-	let node = statement.expression as Node;
-	for (;;) {
-		if (node.type === "AwaitExpression") node = node.argument as Node;
-		else if (node.type === "CallExpression") node = node.callee as Node;
-		else if (node.type === "MemberExpression") node = node.object as Node;
-		else return node.type === "Identifier" && node.name === "expect";
-	}
+	if (node.type === "LogicalExpression") return node.operator !== "??";
+	return PATH_TYPES.has(node.type);
 }

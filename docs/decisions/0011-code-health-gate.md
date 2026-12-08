@@ -17,19 +17,31 @@ TypeScript 7 has no JavaScript compiler API, so a script cannot get an AST from 
   | Rule | Fires when |
   |---|---|
   | complex-method | cognitive complexity over 15 |
-  | cyclomatic-complexity | cyclomatic complexity over 10 |
-  | large-method | over 50 lines; heavier over 80. Lines of nested functions do not count |
+  | cyclomatic-complexity | cyclomatic complexity of 9 or more. As in CodeScene, a named function that no other named function encloses carries the complexity of the closures inside it, which are not scored again; `throw` and each `?.` chain add a path, `??` does not |
+  | large-method | over 50 lines; heavier over 80. Lines of nested functions do not count. A named function is also large when it spans over 70 lines with its nested functions included, so a factory of small closures is caught; `describe(...)` and other callbacks are not |
   | deep-nesting | control structures nested more than 3 deep |
   | excess-arguments | more than 4 parameters |
   | bumpy-road | two or more top-level blocks in one function nested two deep |
-  | complex-conditional | a branch condition with 3 or more `&&`, `\|\|` or `??` |
+  | complex-conditional | a branch condition with 2 or more `&&`, `\|\|` or `??` |
   | string-heavy-arguments | over half of a file's parameters typed `string`, at least 6 of them |
   | primitive-obsession | over 40% of a file's typed parameters a bare `string`, `number`, `boolean` or `bigint`, at least 4 of them |
   | large-file | over 400 lines |
   | many-functions | over 30 named functions in one file |
   | large-assertion-block | tests only: over 6 consecutive `expect` statements |
+  | brain-method | a function over 50 lines, with cognitive complexity over 15, nested 3 or more deep, and used by 2 or more other functions in the file |
+  | brain-class | a file over 400 lines with over 15 named functions and at least one brain method |
+  | low-cohesion | LCOM4 over 1 (see below) |
+  | duplicated-code | a function of 20 or more syntax-tree nodes with the same tree as an earlier function in the file once variable names and literal values are blanked out |
+  | duplicated-assertion-block | tests only: a run of 3 or more `expect` statements that repeats an earlier run with only literal values changed |
 
-  The second PR for #135 adds brain method, brain class, low cohesion (LCOM4), duplicated code and duplicated assertion blocks.
+  How the structural rules measure:
+  - **Low cohesion** is LCOM4 over the module, not over a class. The units are the top-level functions, each top-level class taken whole, and the top-level statements taken together (a script's `main`, or a test file's `describe` calls). Two units are linked when one uses the other by name, or both use the same module-level variable. Imports and types do not link: sharing a dependency or a type is not shared state. Each separate group of units counts. Names are matched without regard to shadowing, which can only link more units, so the rule errs towards passing.
+  - **Used by** (brain method) counts the other functions in the file whose own body names the function, as a call, a callback or `this.name`. A callback is its own function, so a helper used inside `items.map(...)` is used by that callback.
+  - **Duplicated code** keeps property names in the comparison: reading `a.start` and `a.end` is different code, and blanking them made table definitions and differently-shaped tests look like copies. Size is counted in syntax-tree nodes, so formatting and long template strings do not matter. A copy nested inside a reported copy is not reported again.
+  - **Duplicated assertion blocks** keep names and blank only literal values: `expect(a).toBe(1)` and `expect(b).toBe(1)` check different things.
+
+  When these rules were added, no function in the repo met all four brain-method conditions. The largest functions (the approval transaction in `engine.ts`, `decide` in `reducer.ts`) are used by no other named function, so the large-method and complexity rules carry them. 29 of 192 files had LCOM4 over 1.
+- **Where CodeScene is stricter, we match it.** The aim is that a file at 10 here is at 10 in the CodeScene extension. On 2026-12-08 the two were compared on the 22 files CodeScene scored below 10. Its Complex Method is cyclomatic complexity from 9 with closures folded into the enclosing function, its Complex Conditional starts at 2 operators, and its Large Method counts nested functions from about 70 lines, so our rules follow. How it counts cyclomatic complexity was fitted on 19 functions it measured: 14 now match exactly and the rest are within 2. Gaps that remain: block-level code duplication (#146), a file-level "overall code complexity" rule (#147), and bumpy road, where CodeScene counts bumps in a way we have not matched (we agree on 3 of the 6 functions it flagged). Where we are stricter than CodeScene (module cohesion, primitive obsession from 40%, file size, cognitive complexity, nesting, test files), that is on purpose.
 - **Primitive obsession is scored.** When it was measured, 36% of typed parameters in source were bare primitives, mostly ids and paths typed `string`. Clearing it means domain types, such as branded ids (`RunId`, `IdeaId`) in `packages/contracts`, branded where a value enters at a boundary. `packages/code-health` does this already with `RepoPath` and `Revision`. A plain alias such as `type RunId = string` passes the rule without the benefit, so reviews should reject it.
 - **A ratchet against main, with nothing to record.** `pnpm health` finds where the branch left `origin/main` (`git merge-base`), scores every changed file there and in the working tree, and fails when:
   - a changed file scores lower than it did on main
@@ -44,6 +56,7 @@ TypeScript 7 has no JavaScript compiler API, so a script cannot get an AST from 
 
 - A file can only get better or stay the same. Refactoring issues #136–#141 have a score to move and a gate to keep it from sliding back.
 - New code must score 10 from the start, primitive obsession included. Expect more small domain types and parameter objects.
+- Adding a rule moves files below 10 without failing any build, because both sides of the comparison are scored with the new rule. Adding the structural rules and the CodeScene-matched limits took the count below 10 from 38 to 73.
 - An edit to a file below 10 does not have to fix it, only not make it worse. The files below 10 stay visible through `pnpm health --list`, not through a committed list.
 - Locally, `pnpm health` compares with the local `origin/main`. If that is stale, the comparison is too; `git fetch` first. CI always has the current one.
 - The parser version is pinned, because a parser change can change scores.
