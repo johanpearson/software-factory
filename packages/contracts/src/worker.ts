@@ -58,6 +58,8 @@ export const JobLease = z.object({
 	stepKey: z.string(),
 	attempt: z.number().int().positive(),
 	step: z.unknown(),
+	// Set for a merge step: the commit its approval covers, or null if none could be found.
+	merge: z.strictObject({ approvedCommit: z.string().nullable() }).optional(),
 	runContext: z.record(z.string(), z.unknown()),
 	leaseExpiresAt: z.iso.datetime(),
 	// The worker must heartbeat well inside this window.

@@ -95,3 +95,44 @@ describe("workflow definitions", () => {
 		expect([...contractApprovalKinds]).toEqual([...dbApprovalKinds]);
 	});
 });
+
+describe("merge steps", () => {
+	const withMerge = (approval: string) => ({
+		...draftReviewDefinition("test.merge"),
+		steps: {
+			...draftReviewDefinition("test.merge").steps,
+			merge: { type: "merge", approval, next: [{ to: "$succeed" }] },
+		},
+	});
+
+	it("must name an approval step that declares bind", () => {
+		expect(issues(withMerge("review")).join()).toContain(
+			"must be an approval step that declares bind",
+		);
+		expect(issues(withMerge("draft")).join()).toContain(
+			"must be an approval step that declares bind",
+		);
+	});
+
+	it("reports one outcome, merged, and takes the worker step defaults", () => {
+		const base = draftReviewDefinition("test.merge2");
+		const def = parseDefinition({
+			...base,
+			steps: {
+				...base.steps,
+				draft: { ...base.steps.draft, produces: [{ type: "doc", path: "a.md" }] },
+				review: {
+					...base.steps.review,
+					bind: "draft",
+					next: [
+						{ when: { outcome: "approved" }, to: "merge" },
+						{ when: { outcome: "changes_requested" }, to: "draft" },
+						{ when: { outcome: "rejected" }, to: "$reject" },
+					],
+				},
+				merge: { type: "merge", approval: "review", next: [{ to: "$succeed" }] },
+			},
+		});
+		expect(def.steps.merge).toMatchObject({ retry: { max: 1 }, deadlineSeconds: 900 });
+	});
+});

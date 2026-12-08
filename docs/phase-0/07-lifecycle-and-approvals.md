@@ -12,6 +12,7 @@
   | `agent_task` | Agent SDK session in the worker |
   | `model_call` | Direct call through the gateway |
   | `approval` | Human gate |
+  | `merge` | Worker job: squash-merges the run's pull request after the named approval step, and only if the pull request still ends at the commit that approval covers (#123) |
   | `command` | An allow-listed script in the worker, such as `pnpm test` |
   | `wait` | Timer or external event, such as a CI result |
   | `parallel` | Fan-out/fan-in over child steps |

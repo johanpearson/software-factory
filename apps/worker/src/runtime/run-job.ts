@@ -7,13 +7,16 @@ import {
 } from "@factory/contracts";
 import type { Logger } from "@factory/secrets";
 import { LeaseLostError } from "../api-client.ts";
+import type { BaseRefresher } from "./base-branch.ts";
 import { EventSink } from "./event-sink.ts";
 import { ToolPolicyError } from "./init-tools.ts";
+import type { PullClient } from "./merge-pull.ts";
 import { missingArtefacts } from "./produces.ts";
 import type { ArtefactPublisher } from "./publish-artefacts.ts";
 import { publishStep } from "./publish-step.ts";
 import type { RoleRegistry } from "./role-files.ts";
 import { type AgentDeps, type AgentWork, type ExpandedStep, runAgent } from "./run-agent.ts";
+import { runMerge } from "./run-merge.ts";
 import { failed, toResult } from "./session-result.ts";
 import { TOOL_PROFILES } from "./tool-profiles.ts";
 import { ensureWorktree } from "./worktree.ts";
@@ -30,6 +33,10 @@ export interface RunJobDeps extends AgentDeps {
 	 * fails, because an approval could not bind to anything.
 	 */
 	publisher?: ArtefactPublisher;
+	/** Merges a run's pull request for `merge` steps. Without it those steps fail. */
+	pulls?: PullClient;
+	/** Fetches the default branch so new run branches start from it. Without it they start at HEAD. */
+	refreshBase?: BaseRefresher;
 }
 
 /** What the heartbeat learned while the session runs. */
@@ -140,14 +147,17 @@ function prepare(
 }
 
 async function execute(lease: JobLease, deps: RunJobDeps, run: RunHandles): Promise<JobResult> {
+	if ((lease.step as { type?: unknown }).type === "merge") return runMerge(lease, deps.pulls);
 	const prepared = prepare(lease, deps);
 	if ("result" in prepared) return prepared.result;
 	const { step } = prepared;
+	const { refreshBase } = deps;
 
 	const worktree = await (deps.prepareWorktree ?? ensureWorktree)({
 		repoDir: deps.repoDir,
 		workspacesRoot: deps.workspacesRoot,
 		runId: lease.runId,
+		base: refreshBase ? () => refreshBase(deps.repoDir) : undefined,
 	});
 	const agentRun = { signal: run.control.abort.signal, sink: run.sink, log: run.log };
 	const outcome = await runAgent(lease, deps, { ...prepared, worktree }, agentRun);

@@ -11,7 +11,7 @@ export interface QueuedTask {
 	runId: string;
 	stepRunId: string;
 	delaySeconds: number;
-	step: Extract<Step, { type: "agent_task" }>;
+	step: Extract<Step, { type: "agent_task" | "merge" }>;
 }
 
 /** Queues the job for a worker, and a second one that fires when the step's deadline passes. */

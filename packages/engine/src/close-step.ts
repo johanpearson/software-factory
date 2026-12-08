@@ -21,7 +21,7 @@ async function withdrawStep(
 	current: CurrentStep,
 ): Promise<void> {
 	const step = def.steps[current.stepKey] as Step;
-	if (step.type === "agent_task") {
+	if (step.type !== "approval") {
 		await ctx.boss.cancel(AGENT_TASK_QUEUE, current.id, tx.queue);
 		return;
 	}

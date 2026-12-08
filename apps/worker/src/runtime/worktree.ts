@@ -15,6 +15,8 @@ export interface WorktreeInput {
 	/** Where worktrees live, on the Linux filesystem (ADR 0008). */
 	workspacesRoot: string;
 	runId: string;
+	/** Resolves the ref a new run branch starts from; only called when there is no branch yet. Without it the branch starts at the checkout's HEAD. */
+	base?: () => Promise<string>;
 }
 
 /**
@@ -35,6 +37,7 @@ export async function ensureWorktree(
 		() => false,
 	);
 	if (branchExists) await git("worktree", "add", path, branch);
-	else await git("worktree", "add", "-b", branch, path);
+	else
+		await git("worktree", "add", "-b", branch, path, ...(input.base ? [await input.base()] : []));
 	return { path, branch };
 }
