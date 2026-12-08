@@ -102,12 +102,39 @@ export const ApprovalStep = z.strictObject({
 	next: z.array(Transition).min(1),
 });
 
-export const Step = z.discriminatedUnion("type", [AgentTaskStep, ApprovalStep]);
+/**
+ * Squash-merges the run's pull request once an approval has passed. The worker holds the write
+ * token, so it runs the merge as a job. It merges only if the pull request still ends at the
+ * commit the approval is bound to, so content nobody approved never reaches the default branch.
+ */
+export const MergeStep = z.strictObject({
+	type: z.literal("merge"),
+	/** The approval step whose binding is merged. It must declare `bind`. */
+	approval: StepKey,
+	retry: RetryPolicy.default(DEFAULT_AGENT_TASK_RETRY),
+	deadlineSeconds: z
+		.int()
+		.min(1)
+		.max(7 * 86_400)
+		.default(900),
+	next: z.array(Transition).min(1),
+});
+
+export const mergeOutcomes = ["merged"] as const;
+
+export const Step = z.discriminatedUnion("type", [AgentTaskStep, ApprovalStep, MergeStep]);
 export type Step = z.infer<typeof Step>;
 export type StepType = Step["type"];
 
 export function stepOutcomes(step: Step): readonly string[] {
-	return step.type === "approval" ? approvalOutcomes : step.outcomes;
+	switch (step.type) {
+		case "approval":
+			return approvalOutcomes;
+		case "merge":
+			return mergeOutcomes;
+		case "agent_task":
+			return step.outcomes;
+	}
 }
 
 type Path = (string | number)[];
@@ -153,17 +180,39 @@ function variableIssues(key: string, step: Step): Issue[] {
 		.map((name) => ({ path: ["steps", key], message: `unknown step variable {${name}}` }));
 }
 
-/** An approval can only bind to an agent task that declares what it produces. */
-function bindIssues(key: string, step: Step, steps: Steps): Issue[] {
-	if (step.type !== "approval" || step.bind === undefined) return [];
-	const target = steps[step.bind];
-	if (target?.type === "agent_task" && target.produces.length > 0) return [];
-	return [
-		{
-			path: ["steps", key, "bind"],
-			message: `"${step.bind}" must be an agent_task step that declares produces`,
-		},
-	];
+/** A step that points at another step, and what that step must be. */
+interface Reference {
+	field: string;
+	target: string;
+	needs: string;
+	accepts: (step: Step | undefined) => boolean;
+}
+
+function referenceOf(step: Step): Reference | null {
+	if (step.type === "approval" && step.bind !== undefined) {
+		// An approval can only bind to an agent task that declares what it produces.
+		return {
+			field: "bind",
+			target: step.bind,
+			needs: "an agent_task step that declares produces",
+			accepts: (t) => t?.type === "agent_task" && t.produces.length > 0,
+		};
+	}
+	if (step.type === "merge") {
+		return {
+			field: "approval",
+			target: step.approval,
+			needs: "an approval step that declares bind",
+			accepts: (t) => t?.type === "approval" && t.bind !== undefined,
+		};
+	}
+	return null;
+}
+
+function referenceIssues(key: string, step: Step, steps: Steps): Issue[] {
+	const ref = referenceOf(step);
+	if (!ref || ref.accepts(steps[ref.target])) return [];
+	return [{ path: ["steps", key, ref.field], message: `"${ref.target}" must be ${ref.needs}` }];
 }
 
 /** Each transition must lead somewhere that exists and match an outcome the step can report. */
@@ -207,7 +256,7 @@ function stepIssues(key: string, { steps, reachable }: Graph): Issue[] {
 	const step = steps[key] as Step;
 	return [
 		...variableIssues(key, step),
-		...bindIssues(key, step, steps),
+		...referenceIssues(key, step, steps),
 		...transitionIssues(key, step, steps),
 		...routingIssues(key, step),
 		...(reachable.has(key) ? [] : [{ path: ["steps", key], message: "step is unreachable" }]),

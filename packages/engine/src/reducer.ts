@@ -63,7 +63,7 @@ const activeStep: readonly StepStatus[] = ["pending", "queued", "running", "wait
 const ignore = (reason: string): Decision => ({ kind: "ignore", reason });
 
 type Closing = NonNullable<Extract<Decision, { kind: "apply" }>["closeStep"]>;
-type AgentTaskStep = Extract<WorkflowDefinition["steps"][string], { type: "agent_task" }>;
+type WorkerStep = Extract<WorkflowDefinition["steps"][string], { type: "agent_task" | "merge" }>;
 
 /** The live step run an event targets, with its definition. */
 interface StepContext {
@@ -144,7 +144,7 @@ const onStepPaused = (
 	{ run, current, step }: StepContext,
 	event: Extract<EngineEvent, { type: "step_paused" }>,
 ): Decision => {
-	if (step.type !== "agent_task") return ignore(`${step.type} steps cannot pause`);
+	if (step.type === "approval") return ignore("approval steps cannot pause");
 	if (run.status === "cancelling") return cancelledInstead(event.reason);
 	// `retry: true` only labels the event; priorFailures ignores paused attempts, so
 	// pausing never uses up the step's retries.
@@ -155,7 +155,7 @@ const onStepPaused = (
 };
 
 /** Retry with exponential backoff while attempts remain, otherwise fail the run. */
-function failOrRetry(current: CurrentStep, step: AgentTaskStep, error: string, retryable: boolean) {
+function failOrRetry(current: CurrentStep, step: WorkerStep, error: string, retryable: boolean) {
 	const closeStep: Closing = { status: "failed", error };
 	if (retryable && current.priorFailures < step.retry.max) {
 		const delaySeconds = step.retry.backoffSeconds * 2 ** current.priorFailures;
@@ -170,13 +170,13 @@ const onStepFailed = (
 	{ run, current, step }: StepContext,
 	event: Extract<EngineEvent, { type: "step_failed" }>,
 ): Decision => {
-	if (step.type !== "agent_task") return ignore(`${step.type} steps cannot fail`);
+	if (step.type === "approval") return ignore("approval steps cannot fail");
 	if (run.status === "cancelling") return cancelledInstead(event.error);
 	return failOrRetry(current, step, event.error, event.retryable);
 };
 
 const onDeadlineReached = ({ run, current, step }: StepContext): Decision => {
-	if (step.type !== "agent_task") return ignore(`${step.type} steps cannot fail`);
+	if (step.type === "approval") return ignore("approval steps cannot fail");
 	const error = `deadline of ${step.deadlineSeconds}s exceeded`;
 	if (run.status === "cancelling") return cancelledInstead(error);
 	return failOrRetry(current, step, error, true);

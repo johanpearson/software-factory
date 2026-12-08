@@ -94,7 +94,17 @@ After an `agent_task` step finishes and its declared files exist, the worker com
 
 At startup the worker asks GitHub once whether this token can see the repository and write to it. If GitHub rejects it (expired, revoked, copied wrongly, or too narrow), the worker stops and says which. If GitHub cannot be reached, it warns and carries on.
 
-Opening a pull request from the run branch is not automated yet; merging to the default branch is Phase 2.
+After the push the worker opens a pull request from the run branch so you can read the diff on GitHub.
+
+### Merging an approved run
+
+A workflow merges a run with a `merge` step placed after the approval step. `opportunity.assess` v3 does: `approved → merge → succeed`. The step is a worker job, because the worker holds the write token and the API's token stays read-only.
+
+The engine tells the worker which commit the approval is bound to. The worker squash-merges the run's pull request only if its head is that commit. If the branch moved after you approved, the step fails and names both commits, and nothing is merged. GitHub is asked to enforce the same check when it merges. A pull request that is already merged counts as success, so a retry is safe. One that was closed unmerged fails the step.
+
+Merge the pull request by hand only for runs that approved on `opportunity.assess` v2, which has no merge step.
+
+Before the worker creates a new run branch it fetches the default branch, and branches from that, so a later workflow can read what an earlier one had merged. Steps of a run that already has a branch do not fetch. The token needs **Pull requests: write** for the merge, which it already has for opening them.
 
 ## 5. Check the tokens
 

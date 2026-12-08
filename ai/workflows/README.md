@@ -30,6 +30,10 @@ fills it in from the run context just before the job starts, and refuses the job
 has no valid id. Any other `{name}` in those fields is rejected when the definition loads, so do
 not put literal braces in instructions.
 
+## Merge steps
+
+A `merge` step names the `approval` step whose binding it merges, and that step must declare `bind`. The worker squash-merges the run's pull request only if it ends at the commit the approval covers (see [the incubator doc](../../docs/operations/incubator-repo.md#merging-an-approved-run)). It reports one outcome, `merged`.
+
 ## opportunity.assess
 
 One `product_researcher` step writes `ideas/<idea id>/opportunity-assessment.md`, then the

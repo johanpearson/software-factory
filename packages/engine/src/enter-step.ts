@@ -36,7 +36,7 @@ async function nextAttempt(db: Db, request: EnterStepRequest): Promise<number> {
 
 async function insertStepRun(db: Db, request: EnterStepRequest): Promise<EnteredStep> {
 	const step = stepOf(request);
-	const isTask = step.type === "agent_task";
+	const isTask = step.type !== "approval";
 	const status: StepStatus = isTask ? "queued" : "waiting_approval";
 	const attempt = await nextAttempt(db, request);
 	const deadline = isTask
@@ -59,7 +59,7 @@ async function insertStepRun(db: Db, request: EnterStepRequest): Promise<Entered
 
 function markRunEntered(db: Db, request: EnterStepRequest) {
 	const step = stepOf(request);
-	const runStatus: RunStatus = step.type === "agent_task" ? "running" : "waiting_approval";
+	const runStatus: RunStatus = step.type !== "approval" ? "running" : "waiting_approval";
 	return db
 		.update(workflowRun)
 		.set({
@@ -121,7 +121,7 @@ export async function enterStep(
 			delaySeconds: request.delaySeconds,
 		},
 	});
-	if (step.type === "agent_task") {
+	if (step.type !== "approval") {
 		await enqueueAgentTask(ctx, tx, {
 			runId: request.runId,
 			stepRunId: entered.id,

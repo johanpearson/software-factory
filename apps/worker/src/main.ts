@@ -3,6 +3,9 @@ import { createLogger, createSecretResolver, envSource, Redactor, reveal } from 
 import { ApiError, createWorkerApi } from "./api-client.ts";
 import { Config } from "./config.ts";
 import { checkPushToken } from "./github-token-check.ts";
+import { createBaseRefresher } from "./runtime/base-branch.ts";
+import { createGitHubApi } from "./runtime/github-api.ts";
+import { createPullClient } from "./runtime/github-pulls.ts";
 import { createGitPublisher } from "./runtime/publish-artefacts.ts";
 import { createPullRequestOpener } from "./runtime/pull-request.ts";
 import { loadRoles } from "./runtime/role-files.ts";
@@ -21,17 +24,18 @@ type WorkerConfig = ReturnType<typeof Config.parse>;
 type WorkerApi = ReturnType<typeof createWorkerApi>;
 
 /**
- * The publisher for steps that declare artefacts. Without both the repository and the push token
- * those steps fail clearly instead of leaving the operator to read the branch by hand.
+ * What steps that touch the incubator need: the publisher, the pull request merger and the base
+ * branch refresh. Without both the repository and the push token those steps fail clearly instead
+ * of leaving the operator to read the branch by hand.
  */
-async function buildPublisher(config: WorkerConfig) {
+async function buildIncubator(config: WorkerConfig) {
 	const repo = config.FACTORY_INCUBATOR_REPO;
 	const token = await secrets.find("FACTORY_WORKER_GITHUB_TOKEN");
 	if (!repo || !token) {
 		log.warn(
-			"FACTORY_INCUBATOR_REPO or FACTORY_WORKER_GITHUB_TOKEN is not set; artefact steps will fail",
+			"FACTORY_INCUBATOR_REPO or FACTORY_WORKER_GITHUB_TOKEN is not set; artefact and merge steps will fail",
 		);
-		return undefined;
+		return {};
 	}
 	// A token GitHub will not accept never recovers, so stop now, as for a revoked API token.
 	const check = await checkPushToken({ repo, token });
@@ -40,12 +44,17 @@ async function buildPublisher(config: WorkerConfig) {
 		log.warn({ reason: check.reason }, "could not check the GitHub push token; continuing");
 	}
 	const redact = (text: string) => redactor.redact(text);
-	return createGitPublisher({
-		repo,
-		token,
-		redact,
-		openPullRequest: createPullRequestOpener({ repo, token, redact }),
-	});
+	const github = createGitHubApi({ repo, token, redact });
+	return {
+		publisher: createGitPublisher({
+			repo,
+			token,
+			redact,
+			openPullRequest: createPullRequestOpener({ repo, token, redact }),
+		}),
+		pulls: createPullClient(github),
+		refreshBase: createBaseRefresher({ github, token, redact }),
+	};
 }
 
 function stopOnSignal(): AbortController {
@@ -99,7 +108,7 @@ async function main(): Promise<void> {
 		// Issued once by POST /worker/enrol (docs/operations/worker-protocol.md).
 		token: reveal(await secrets.require("FACTORY_WORKER_TOKEN")),
 	});
-	const publisher = await buildPublisher(config);
+	const incubator = await buildIncubator(config);
 	const stop = stopOnSignal();
 
 	log.info(
@@ -113,7 +122,7 @@ async function main(): Promise<void> {
 		repoDir: config.FACTORY_REPO_DIR,
 		workspacesRoot: config.FACTORY_WORKSPACES_DIR,
 		log,
-		publisher,
+		...incubator,
 	});
 	log.info("worker stopped");
 }

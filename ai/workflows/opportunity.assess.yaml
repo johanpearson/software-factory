@@ -2,7 +2,7 @@
 # at the Opportunity acceptance gate. {ideaId} is filled in from the run context when the job
 # starts. The idea itself (title, description, tags) is in that context too.
 key: opportunity.assess
-version: 2
+version: 3
 start: assess
 steps:
   assess:
@@ -56,8 +56,15 @@ steps:
     bind: assess
     next:
       - when: { outcome: approved }
-        to: $succeed
+        to: merge
       - when: { outcome: changes_requested }
         to: assess
       - when: { outcome: rejected }
         to: $reject
+  # The approved assessment reaches the default branch, so later workflows can read it. The
+  # worker merges only the commit the operator approved.
+  merge:
+    type: merge
+    approval: acceptance
+    next:
+      - to: $succeed

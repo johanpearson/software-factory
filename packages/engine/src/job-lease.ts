@@ -2,6 +2,7 @@
 
 import type { JobLease } from "@factory/contracts";
 import type { EngineContext } from "./context.ts";
+import { mergeTargetFor } from "./merge-target.ts";
 import { nextLiveJob } from "./next-job.ts";
 import { runContextFor } from "./run-context-for.ts";
 import { startLease } from "./start-lease.ts";
@@ -26,6 +27,7 @@ export async function leaseJob(ctx: EngineContext, workerId: string): Promise<Jo
 			stepKey: job.stepKey,
 			attempt: job.attempt,
 			step,
+			merge: await mergeTargetFor(tx.db, { runId, step }),
 			runContext: await runContextFor(tx.db, job),
 			leaseExpiresAt: leaseExpiresAt.toISOString(),
 			leaseSeconds: ctx.leaseSeconds,
