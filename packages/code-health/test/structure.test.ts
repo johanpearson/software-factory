@@ -129,6 +129,38 @@ describe("duplicated blocks", () => {
 	});
 });
 
+describe("close duplicate search for source files", () => {
+	// Three statements. The third is changed in the near-copy, so only a near search matches them.
+	const run = ({ name, last }: { name: string; last: string }) => `async function ${name}(id) {
+		const row = await db.select({ id: t.id }).from(t).where(eq(t.id, id));
+		if (!row) throw new NotFoundError(id);
+		${last}
+	}`;
+	const near = `${run({ name: "a", last: "return row.ownerId;" })}
+${run({ name: "b", last: "return [row.ownerId, row.name].join(',');" })}`;
+	const blocks = (code: { source: string; closeDuplicates: boolean }) =>
+		analyse("x.ts", code.source, code).duplicates.filter((d) => d.kind === "block");
+
+	it("finds a run of statements copied with one statement changed", () => {
+		expect(blocks({ source: near, closeDuplicates: true }).map((d) => [d.name, d.line])).toEqual([
+			["b", 7],
+		]);
+	});
+
+	it("leaves near-copies and mid-sized blocks alone unless asked", () => {
+		expect(blocks({ source: near, closeDuplicates: false })).toEqual([]);
+	});
+
+	it("finds a block between the two minimum sizes", () => {
+		const shared = `const row = await db.select({ id: t.id }).from(t).where(eq(t.id, id));
+			if (!row) throw new NotFoundError(id);`;
+		const source = `async function a(id) { log(1); ${shared} return 1; }
+		async function b(id) { audit(); ${shared} send(row); return 2; }`;
+		expect(blocks({ source, closeDuplicates: false })).toEqual([]);
+		expect(blocks({ source, closeDuplicates: true }).map((d) => d.name)).toEqual(["b"]);
+	});
+});
+
 describe("duplicated assertion blocks", () => {
 	it.each([
 		["with only literals changed", "expect(a).toBe(1); expect(b).toBe(2);", 2],

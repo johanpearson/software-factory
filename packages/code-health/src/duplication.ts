@@ -4,11 +4,24 @@
 import { isPropertyName, type Node, nodesIn } from "./ast.ts";
 
 /**
- * The smallest copied block reported, in syntax-tree nodes. Calibrated against CodeScene on
+ * The smallest exactly copied block reported, in syntax-tree nodes. Calibrated against CodeScene on
  * 2026-12-08 (#146): from 35 it still flags `engine.ts` and leaves `run-job.test.ts`, whose
  * repeated four-statement test setup is 34 nodes, and `schema.ts` alone, as CodeScene does.
  */
 export const MIN_BLOCK_NODES = 35;
+
+/**
+ * The smallest block reported in source files, for exact copies and near-copies alike (#152). A
+ * near-copy is a run of statements that matches an earlier one except for one changed statement.
+ * Test files keep the larger minimum and no near-copies: a setup repeated with one line changed
+ * is normal there, CodeScene rates `run-job.test.ts` 10, and with these settings it got eight
+ * findings. Measured on 2026-12-08, `engine.ts` goes from 4 findings to 9: 8 with the smaller
+ * minimum alone, and 1 more from near-copies.
+ */
+export const MIN_SOURCE_BLOCK_NODES = 25;
+
+/** The fewest statements in a run that may differ in one of them and still count as a near-copy. */
+const MIN_NEAR_STATEMENTS = 3;
 
 export type Blanking = "names-and-literals" | "literals";
 
@@ -110,14 +123,29 @@ export interface CopiedBlock {
  * matches in one statement list merge into one copied block, and a copy inside another reported
  * copy is not reported again.
  */
-export function findCopiedBlocks(program: Node, minNodes: number): CopiedBlock[] {
+export function findCopiedBlocks(program: Node, search: { close: boolean }): CopiedBlock[] {
+	const sizes = search.close ? CLOSE_SIZES : PLAIN_SIZES;
 	const shapeOf = shaper("names-and-literals");
 	const lists = statementLists(program).map((nodes) =>
 		nodes.map((node) => ({ node, ...shapeOf(node) })),
 	);
-	const seeds = lists.flatMap((list, index) => seedWindows({ list, index, minNodes }));
+	const seeds = lists.flatMap((list, index) => [
+		...seedWindows({ list, index, minNodes: sizes.exact, near: false }),
+		...(sizes.near === undefined
+			? []
+			: seedWindows({ list, index, minNodes: sizes.near, near: true })),
+	]);
 	const regions = mergeOverlapping(pairWithOriginals(seeds), lists);
 	return outermost(regions);
+}
+
+const CLOSE_SIZES: BlockSizes = { exact: MIN_SOURCE_BLOCK_NODES, near: MIN_SOURCE_BLOCK_NODES };
+const PLAIN_SIZES: BlockSizes = { exact: MIN_BLOCK_NODES };
+
+/** Smallest sizes to report, in syntax-tree nodes; `near` is left out to skip near-copies. */
+export interface BlockSizes {
+	exact: number;
+	near?: number;
 }
 
 type Statement = { node: Node } & Shaped;
@@ -154,27 +182,44 @@ function statementsOf(node: Node): Node[] {
 	return [];
 }
 
-function seedWindows(at: { list: Statement[]; index: number; minNodes: number }): Window[] {
-	const { list, index, minNodes } = at;
+/**
+ * For each start, the shortest run that reaches `minNodes`. An exact search keys it by its
+ * statements; a near search keys it once per statement with that one statement left out, for
+ * runs of three or more. Two runs that share a key then match even if one statement was changed,
+ * so near-copies are found with a few keys per window rather than by comparing runs pairwise.
+ */
+function seedWindows(at: {
+	list: Statement[];
+	index: number;
+	minNodes: number;
+	near: boolean;
+}): Window[] {
+	const { list, index, minNodes, near } = at;
 	const windows: Window[] = [];
 	for (let from = 0; from < list.length; from++) {
 		let nodes = 0;
 		for (let to = from; to < list.length; to++) {
 			nodes += list[to]?.nodes ?? 0;
 			if (nodes < minNodes) continue;
-			const key = list.slice(from, to + 1).map((s) => s.id);
-			windows.push({
+			const ids = list.slice(from, to + 1).map((s) => s.id);
+			const window = {
 				list: index,
 				from,
 				to,
-				key: key.join(","),
 				start: list[from]?.node.start ?? 0,
 				end: list[to]?.node.end ?? 0,
-			});
+			};
+			for (const key of windowKeys(ids, near)) windows.push({ ...window, key });
 			break;
 		}
 	}
 	return windows;
+}
+
+function windowKeys(ids: number[], near: boolean): string[] {
+	if (!near) return [ids.join(",")];
+	if (ids.length < MIN_NEAR_STATEMENTS) return [];
+	return ids.map((_, skip) => ids.map((id, i) => (i === skip ? "*" : id)).join(","));
 }
 
 interface Match {

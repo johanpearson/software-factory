@@ -17,7 +17,7 @@ import {
 	cognitiveComplexity,
 	countBumps,
 } from "./complexity.ts";
-import { type CopiedBlock, findCopiedBlocks, findCopies, MIN_BLOCK_NODES } from "./duplication.ts";
+import { type CopiedBlock, findCopiedBlocks, findCopies } from "./duplication.ts";
 
 export type { AssertionBlock } from "./assertions.ts";
 export type { Node } from "./ast.ts";
@@ -88,7 +88,16 @@ export class ParseError extends Error {
 	override name = "ParseError";
 }
 
-export function analyse(filename: string, source: string): FileMetrics {
+export interface AnalyseOptions {
+	/** Search source files more closely for duplicated blocks: a smaller minimum, and near-copies. */
+	closeDuplicates?: boolean;
+}
+
+export function analyse(
+	filename: string,
+	source: string,
+	{ closeDuplicates = false }: AnalyseOptions = {},
+): FileMetrics {
 	const result = parseSync(filename, source);
 	if (result.errors.length > 0) {
 		throw new ParseError(`${filename}: ${result.errors[0]?.message ?? "cannot parse"}`);
@@ -102,7 +111,7 @@ export function analyse(filename: string, source: string): FileMetrics {
 		functions: found.map((fn) => ({ ...fn.metrics, callers: callersOf(fn, found) })),
 		namedFunctions: found.filter((fn) => fn.ownName !== undefined).length,
 		cohesion: cohesion(program),
-		duplicates: findDuplicates({ program, found, lineOf }),
+		duplicates: findDuplicates({ program, found, lineOf, close: closeDuplicates }),
 		assertionBlocks: findAssertionBlocks(program, lineOf),
 	};
 }
@@ -184,6 +193,7 @@ interface DuplicateSearch {
 	program: Node;
 	found: Found[];
 	lineOf: (offset: number) => number;
+	close: boolean;
 }
 
 /** A copy found in the file, with the source range it covers. */
@@ -198,7 +208,7 @@ interface Located {
  * is not reported again.
  */
 function findDuplicates(search: DuplicateSearch): Duplicate[] {
-	const blocks = findCopiedBlocks(search.program, MIN_BLOCK_NODES).map((block) =>
+	const blocks = findCopiedBlocks(search.program, { close: search.close }).map((block) =>
 		copiedBlock(block, search),
 	);
 	const copies = [...copiedFunctions(search), ...blocks].sort(
