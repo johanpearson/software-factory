@@ -152,7 +152,7 @@ sequenceDiagram
 
 Implementation notes (issue #8):
 
-- `WorkflowEngine.decideApproval` is the only way to end an approval step. It refuses any actor that is not `operator`, and `completeStep` refuses approval steps, so a worker or agent cannot report "approved".
+- `engine.approvals.decide` is the only way to end an approval step. It refuses any actor that is not `operator`, and `engine.runs.completeStep` refuses approval steps, so a worker or agent cannot report "approved".
 - Content binding uses an injected `ArtefactResolver` that returns the current content hash of each bound artefact. A changed hash invalidates the approval and creates a replacement at the new content. With no resolver, or a missing file, a bound approval cannot be decided (fail closed). The check runs just before the decision transaction, so the step that acts on the artefact must re-verify the hash.
 - API: `GET /approvals`, `GET /approvals/:id`, `POST /approvals`, `POST /approvals/:id/decision`. Every route answers 401 until operator auth (#9) and worker tokens (#10) provide an actor resolver.
 

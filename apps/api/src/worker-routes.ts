@@ -15,19 +15,7 @@ import { z } from "zod";
 import { UnauthenticatedError } from "./auth/index.ts";
 
 export interface WorkerDeps {
-	engine: Pick<
-		WorkflowEngine,
-		| "createEnrolmentCode"
-		| "enrolWorker"
-		| "listWorkers"
-		| "revokeWorker"
-		| "leaseJob"
-		| "heartbeat"
-		| "recordWorkerEvents"
-		| "finishJob"
-		| "requestToolApproval"
-		| "getToolApproval"
-	>;
+	engine: Pick<WorkflowEngine, "workers" | "approvals">;
 	/** How often a waiting lease request looks for a job. Tests lower it. */
 	leasePollMs?: number;
 }
@@ -71,7 +59,7 @@ function jobCall(request: FastifyRequest): { workerId: string; id: string } {
 
 function registerOperatorWorkerRoutes(app: FastifyInstance, engine: Engine): void {
 	app.post("/workers/enrolment-codes", async (request, reply) => {
-		const created = await engine.createEnrolmentCode(operatorOf(request));
+		const created = await engine.workers.createEnrolmentCode(operatorOf(request));
 		const body: EnrolmentCodeView = {
 			code: created.code,
 			expiresAt: created.expiresAt.toISOString(),
@@ -81,12 +69,12 @@ function registerOperatorWorkerRoutes(app: FastifyInstance, engine: Engine): voi
 
 	app.get("/workers", async (request) => {
 		operatorOf(request);
-		return { workers: await engine.listWorkers() };
+		return { workers: await engine.workers.list() };
 	});
 
 	app.post("/workers/:id/revoke", async (request, reply) => {
 		const operator = operatorOf(request);
-		await engine.revokeWorker(IdParams.parse(request.params).id, operator);
+		await engine.workers.revoke(IdParams.parse(request.params).id, operator);
 		return reply.code(204).send();
 	});
 }
@@ -110,7 +98,7 @@ async function waitForJob(
 	});
 	const until = Date.now() + waitSeconds * 1000;
 	for (;;) {
-		const job = await engine.leaseJob(workerId);
+		const job = await engine.workers.leaseJob(workerId);
 		if (job) return { job };
 		if (closed || Date.now() + pollMs > until) return { job: null };
 		await new Promise((resolve) => setTimeout(resolve, pollMs));
@@ -120,18 +108,18 @@ async function waitForJob(
 function registerJobRoutes(app: FastifyInstance, engine: Engine): void {
 	app.post("/worker/jobs/:id/heartbeat", async (request) => {
 		const { workerId, id } = jobCall(request);
-		return engine.heartbeat(id, workerId);
+		return engine.workers.heartbeat({ stepRunId: id, workerId });
 	});
 
 	app.post("/worker/jobs/:id/events", async (request, reply) => {
 		const { workerId, id, body } = jobCallWith(request, PostEventsRequest);
-		await engine.recordWorkerEvents(id, workerId, body.events);
+		await engine.workers.recordEvents({ stepRunId: id, workerId }, body.events);
 		return reply.code(204).send();
 	});
 
 	app.post("/worker/jobs/:id/complete", async (request) => {
 		const { workerId, id, body: result } = jobCallWith(request, JobResult);
-		const applied = await engine.finishJob(id, workerId, result);
+		const applied = await engine.workers.finishJob({ stepRunId: id, workerId }, result);
 		return CompleteJobResponse.parse(
 			applied.applied ? { applied: true } : { applied: false, reason: applied.reason },
 		);
@@ -141,7 +129,10 @@ function registerJobRoutes(app: FastifyInstance, engine: Engine): void {
 	// answer; only an operator session can decide (approvals routes).
 	app.post("/worker/jobs/:id/approvals", async (request, reply) => {
 		const { workerId, id, body } = jobCallWith(request, ToolApprovalRequest);
-		const status: ToolApprovalStatus = await engine.requestToolApproval(id, workerId, body);
+		const status: ToolApprovalStatus = await engine.approvals.requestTool(
+			{ stepRunId: id, workerId },
+			body,
+		);
 		return reply.code(201).send(status);
 	});
 
@@ -150,7 +141,7 @@ function registerJobRoutes(app: FastifyInstance, engine: Engine): void {
 		const { id, approvalId } = z
 			.object({ id: z.uuid(), approvalId: z.uuid() })
 			.parse(request.params);
-		return engine.getToolApproval(id, workerId, approvalId);
+		return engine.approvals.getTool({ stepRunId: id, workerId }, approvalId);
 	});
 }
 
@@ -159,7 +150,7 @@ function registerEnrolAndLease(app: FastifyInstance, deps: WorkerDeps): void {
 	// No credential yet: the one-time code is the credential.
 	app.post("/worker/enrol", { config: { public: true } }, async (request, reply) => {
 		const body = EnrolWorkerRequest.parse(request.body);
-		return reply.code(201).send(await engine.enrolWorker(body));
+		return reply.code(201).send(await engine.workers.enrol(body));
 	});
 	app.post("/worker/lease", (request, reply) =>
 		waitForJob(engine, request, reply, deps.leasePollMs ?? 1000),

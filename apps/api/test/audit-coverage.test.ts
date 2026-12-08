@@ -106,7 +106,7 @@ const CASES: Record<string, (headers: Record<string, string>) => Promise<Call>> 
 			payload: { code: code.json().code, name: "completer" },
 		});
 		const key = `audit.${randomUUID().slice(0, 8)}`;
-		await engine.registerDefinition(
+		await engine.runs.registerDefinition(
 			{
 				key,
 				version: 1,
@@ -122,13 +122,13 @@ const CASES: Record<string, (headers: Record<string, string>) => Promise<Call>> 
 			},
 			{ type: "operator", id: "operator" },
 		);
-		const { runId } = await engine.startRun(
+		const { runId } = await engine.runs.start(
 			{ definitionKey: key },
 			{ type: "operator", id: "operator" },
 		);
 		let stepRunId: string | undefined;
 		for (let i = 0; i < 100 && !stepRunId; i++) {
-			const job = await engine.leaseJob(enrolled.json().workerId);
+			const job = await engine.workers.leaseJob(enrolled.json().workerId);
 			if (job?.runId === runId) stepRunId = job.stepRunId;
 			else await new Promise((r) => setTimeout(r, 100));
 		}
@@ -148,7 +148,7 @@ const CASES: Record<string, (headers: Record<string, string>) => Promise<Call>> 
 			payload: { code: code.json().code, name: "asker" },
 		});
 		const key = `audit.${randomUUID().slice(0, 8)}`;
-		await engine.registerDefinition(
+		await engine.runs.registerDefinition(
 			{
 				key,
 				version: 1,
@@ -164,13 +164,13 @@ const CASES: Record<string, (headers: Record<string, string>) => Promise<Call>> 
 			},
 			{ type: "operator", id: "operator" },
 		);
-		const { runId } = await engine.startRun(
+		const { runId } = await engine.runs.start(
 			{ definitionKey: key },
 			{ type: "operator", id: "operator" },
 		);
 		let stepRunId: string | undefined;
 		for (let i = 0; i < 100 && !stepRunId; i++) {
-			const job = await engine.leaseJob(enrolled.json().workerId);
+			const job = await engine.workers.leaseJob(enrolled.json().workerId);
 			if (job?.runId === runId) stepRunId = job.stepRunId;
 			else await new Promise((r) => setTimeout(r, 100));
 		}
@@ -184,7 +184,7 @@ const CASES: Record<string, (headers: Record<string, string>) => Promise<Call>> 
 	},
 	"POST /runs": async () => {
 		const key = `audit.${randomUUID().slice(0, 8)}`;
-		await engine.registerDefinition(
+		await engine.runs.registerDefinition(
 			{
 				key,
 				version: 1,
@@ -204,7 +204,7 @@ const CASES: Record<string, (headers: Record<string, string>) => Promise<Call>> 
 	},
 	"POST /runs/:id/archive": async () => {
 		const key = `audit.${randomUUID().slice(0, 8)}`;
-		await engine.registerDefinition(
+		await engine.runs.registerDefinition(
 			{
 				key,
 				version: 1,
@@ -220,7 +220,7 @@ const CASES: Record<string, (headers: Record<string, string>) => Promise<Call>> 
 			},
 			{ type: "operator", id: "operator" },
 		);
-		const { runId } = await engine.startRun(
+		const { runId } = await engine.runs.start(
 			{ definitionKey: key },
 			{ type: "operator", id: "operator" },
 		);

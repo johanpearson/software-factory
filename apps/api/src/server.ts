@@ -37,7 +37,7 @@ const engine = new WorkflowEngine({
 await engine.start();
 // A bad file stops the API here, naming the file, instead of failing when someone starts a run.
 for (const definition of loadWorkflowFiles(config.FACTORY_AI_DIR)) {
-	const { created } = await engine.registerDefinition(definition, {
+	const { created } = await engine.runs.registerDefinition(definition, {
 		type: "system",
 		id: "api-startup",
 	});

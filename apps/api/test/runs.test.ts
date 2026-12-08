@@ -45,7 +45,7 @@ describe("runs API", () => {
 
 	it("lists a started run and returns its detail", async () => {
 		const key = `test.runs-api.${Date.now()}`;
-		await engine.registerDefinition(
+		await engine.runs.registerDefinition(
 			{
 				key,
 				version: 1,
@@ -67,7 +67,7 @@ describe("runs API", () => {
 			},
 			operator,
 		);
-		const { runId } = await engine.startRun({ definitionKey: key }, operator);
+		const { runId } = await engine.runs.start({ definitionKey: key }, operator);
 
 		const list = await app.inject({ method: "GET", url: "/runs?limit=200", headers: asOperator });
 		expect(list.statusCode).toBe(200);
@@ -89,7 +89,7 @@ describe("runs API", () => {
 	describe("POST /runs", () => {
 		async function register(): Promise<string> {
 			const key = `test.start-run.${Date.now()}`;
-			await engine.registerDefinition(
+			await engine.runs.registerDefinition(
 				{
 					key,
 					version: 1,
@@ -178,7 +178,7 @@ describe("runs API", () => {
 describe("archiving runs (#56)", () => {
 	async function startGateRun(): Promise<string> {
 		const key = `test.archive-api.${Math.random().toString(36).slice(2, 10)}`;
-		await engine.registerDefinition(
+		await engine.runs.registerDefinition(
 			{
 				key,
 				version: 1,
@@ -196,7 +196,7 @@ describe("archiving runs (#56)", () => {
 			},
 			operator,
 		);
-		return (await engine.startRun({ definitionKey: key }, operator)).runId;
+		return (await engine.runs.start({ definitionKey: key }, operator)).runId;
 	}
 
 	const listIds = async (query: string) => {
@@ -207,7 +207,7 @@ describe("archiving runs (#56)", () => {
 
 	it("archives a finished run: hidden by default, listed with archived=show", async () => {
 		const runId = await startGateRun();
-		await engine.cancelRun(runId, "test", operator);
+		await engine.runs.cancel(runId, "test", operator);
 
 		const res = await app.inject({
 			method: "POST",

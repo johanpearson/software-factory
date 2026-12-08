@@ -51,3 +51,9 @@ export const DEADLINE_QUEUE = "step_deadline";
 
 /** The actor for changes the engine makes on its own, such as a deadline or a lease sweep. */
 export const SYSTEM: Actor = { type: "system", id: "engine" };
+
+/** The worker that holds a step run's lease. Worker-facing commands name both. */
+export interface StepHolder {
+	stepRunId: string;
+	workerId: string;
+}

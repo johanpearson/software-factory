@@ -9,10 +9,7 @@ import { z } from "zod";
 import { UnauthenticatedError } from "./auth/index.ts";
 
 export interface ApprovalsDeps {
-	engine: Pick<
-		WorkflowEngine,
-		"createApproval" | "listApprovals" | "getApproval" | "decideApproval"
-	>;
+	engine: Pick<WorkflowEngine, "approvals">;
 }
 
 const IdParams = z.object({ id: z.uuid() });
@@ -30,18 +27,18 @@ export function registerApprovalRoutes(app: FastifyInstance, deps: ApprovalsDeps
 	app.get("/approvals", async (request) => {
 		actorOf(request);
 		const query = ListApprovalsQuery.parse(request.query);
-		return { approvals: await engine.listApprovals(query) };
+		return { approvals: await engine.approvals.list(query) };
 	});
 
 	app.get("/approvals/:id", async (request) => {
 		actorOf(request);
-		return engine.getApproval(IdParams.parse(request.params).id);
+		return engine.approvals.get(IdParams.parse(request.params).id);
 	});
 
 	app.post("/approvals", async (request, reply) => {
 		const actor = actorOf(request);
 		const body = CreateApprovalRequest.parse(request.body);
-		return reply.code(201).send(await engine.createApproval(body, actor));
+		return reply.code(201).send(await engine.approvals.create(body, actor));
 	});
 
 	// The engine refuses non-operator actors; the route does not repeat that check, so there
@@ -50,7 +47,7 @@ export function registerApprovalRoutes(app: FastifyInstance, deps: ApprovalsDeps
 		const actor = actorOf(request);
 		const { id } = IdParams.parse(request.params);
 		const body = DecideApprovalRequest.parse(request.body);
-		const result = await engine.decideApproval(id, body, actor);
+		const result = await engine.approvals.decide(id, body, actor);
 		if (result.result === "not_decided") {
 			return reply.code(409).send({ error: "conflict", message: result.reason });
 		}

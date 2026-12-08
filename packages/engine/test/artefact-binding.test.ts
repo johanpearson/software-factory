@@ -40,9 +40,9 @@ beforeAll(async () => {
 	});
 	await engine.start();
 	db = await ownerClient();
-	const { code } = await engine.createEnrolmentCode(operator);
+	const { code } = await engine.workers.createEnrolmentCode(operator);
 	workerId = (
-		await engine.enrolWorker({
+		await engine.workers.enrol({
 			code,
 			name: "artefacts",
 			capabilities: { runtimeProfiles: [], tools: [] },
@@ -92,25 +92,41 @@ const ref = (path: string, c: string): ArtefactRef => ({
 	contentHash: hash(c),
 });
 
-async function startRun(bind?: string): Promise<{ runId: string; job: JobLease }> {
-	const key = uniqueKey("bind");
-	await engine.registerDefinition(definition(key, bind), operator);
-	const { runId } = await engine.startRun({ definitionKey: key }, operator);
-	const job = await waitFor(async () => {
-		const leased = await engine.leaseJob(workerId);
+const leaseFor = (runId: string) =>
+	waitFor(async () => {
+		const leased = await engine.workers.leaseJob(workerId);
 		return leased?.runId === runId ? leased : undefined;
 	});
+
+const setFile = (path: string, c: string) =>
+	files.set(`me/incubator:${path}`, { commitSha: sha(c), contentHash: hash(c) });
+
+const decide = (approvalId: string, decision: "approved" | "changes_requested", reason: string) =>
+	engine.approvals.decide(approvalId, { decision, reason }, operator);
+
+async function startRun(bind?: string): Promise<{ runId: string; job: JobLease }> {
+	const key = uniqueKey("bind");
+	await engine.runs.registerDefinition(definition(key, bind), operator);
+	const { runId } = await engine.runs.start({ definitionKey: key }, operator);
+	const job = await leaseFor(runId);
 	return { runId, job };
 }
 
 const finish = (job: JobLease, artefacts: ArtefactRef[]) =>
-	engine.finishJob(job.stepRunId, workerId, { status: "completed", outcome: "done", artefacts });
+	engine.workers.finishJob(
+		{ stepRunId: job.stepRunId, workerId },
+		{
+			status: "completed",
+			outcome: "done",
+			artefacts,
+		},
+	);
 
 async function approvalOf(runId: string) {
 	const step = await currentStep(db, runId);
 	const { rows } = await db.query("select id from approval where step_run_id = $1", [step.id]);
 	const id = rows[0]?.id as string;
-	return { id, view: await engine.getApproval(id) };
+	return { id, view: await engine.approvals.get(id) };
 }
 
 describe("artefacts reported at completion", () => {
@@ -134,7 +150,7 @@ describe("artefacts reported at completion", () => {
 			},
 		]);
 		expect(await eventTypes(db, runId)).toContain("artefacts.recorded");
-		expect((await engine.getRun(runId)).artefacts).toMatchObject([
+		expect((await engine.runs.get(runId)).artefacts).toMatchObject([
 			{ path: "ideas/a/assessment.md", commitSha: sha("a") },
 		]);
 	});
@@ -189,40 +205,23 @@ describe("an approval step with bind", () => {
 
 	it("approves when the content is unchanged", async () => {
 		const { runId, job } = await startRun("draft");
-		files.set("me/incubator:ideas/ok/assessment.md", {
-			commitSha: sha("a"),
-			contentHash: hash("a"),
-		});
+		setFile("ideas/ok/assessment.md", "a");
 		await finish(job, [ref("ideas/ok/assessment.md", "a")]);
 		const { id } = await approvalOf(runId);
 
-		const decided = await engine.decideApproval(
-			id,
-			{ decision: "approved", reason: "ok" },
-			operator,
-		);
+		const decided = await decide(id, "approved", "ok");
 		expect(decided.result).toBe("decided");
 		expect(await runRow(db, runId)).toMatchObject({ status: "succeeded" });
 	});
 
 	it("invalidates the approval when the content changes after the request", async () => {
 		const { runId, job } = await startRun("draft");
-		files.set("me/incubator:ideas/chg/assessment.md", {
-			commitSha: sha("a"),
-			contentHash: hash("a"),
-		});
+		setFile("ideas/chg/assessment.md", "a");
 		await finish(job, [ref("ideas/chg/assessment.md", "a")]);
 		const { id } = await approvalOf(runId);
-		files.set("me/incubator:ideas/chg/assessment.md", {
-			commitSha: sha("c"),
-			contentHash: hash("c"),
-		});
+		setFile("ideas/chg/assessment.md", "c");
 
-		const result = await engine.decideApproval(
-			id,
-			{ decision: "approved", reason: "ok" },
-			operator,
-		);
+		const result = await decide(id, "approved", "ok");
 		if (result.result !== "invalidated") throw new Error(`expected invalidated: ${result.result}`);
 		expect(result.replacement).toMatchObject({
 			status: "pending",
@@ -235,20 +234,10 @@ describe("an approval step with bind", () => {
 		const { runId, job } = await startRun("draft");
 		await finish(job, [ref("ideas/loop/assessment.md", "a")]);
 		const first = await approvalOf(runId);
-		files.set("me/incubator:ideas/loop/assessment.md", {
-			commitSha: sha("a"),
-			contentHash: hash("a"),
-		});
-		await engine.decideApproval(
-			first.id,
-			{ decision: "changes_requested", reason: "tighten it" },
-			operator,
-		);
+		setFile("ideas/loop/assessment.md", "a");
+		await decide(first.id, "changes_requested", "tighten it");
 
-		const again = await waitFor(async () => {
-			const leased = await engine.leaseJob(workerId);
-			return leased?.runId === runId ? leased : undefined;
-		});
+		const again = await leaseFor(runId);
 		await finish(again, [ref("ideas/loop/assessment.md", "b")]);
 
 		const second = await approvalOf(runId);
@@ -260,19 +249,9 @@ describe("an approval step with bind", () => {
 		const { runId, job } = await startRun("draft");
 		await finish(job, [ref("ideas/same/assessment.md", "a")]);
 		const first = await approvalOf(runId);
-		files.set("me/incubator:ideas/same/assessment.md", {
-			commitSha: sha("a"),
-			contentHash: hash("a"),
-		});
-		await engine.decideApproval(
-			first.id,
-			{ decision: "changes_requested", reason: "again" },
-			operator,
-		);
-		const again = await waitFor(async () => {
-			const leased = await engine.leaseJob(workerId);
-			return leased?.runId === runId ? leased : undefined;
-		});
+		setFile("ideas/same/assessment.md", "a");
+		await decide(first.id, "changes_requested", "again");
+		const again = await leaseFor(runId);
 		await finish(again, [ref("ideas/same/assessment.md", "a")]);
 
 		const second = await approvalOf(runId);
@@ -284,20 +263,10 @@ describe("an approval step with bind", () => {
 		expect(job.runContext).not.toHaveProperty("revision");
 		await finish(job, [ref("ideas/rev/assessment.md", "a")]);
 		const first = await approvalOf(runId);
-		files.set("me/incubator:ideas/rev/assessment.md", {
-			commitSha: sha("a"),
-			contentHash: hash("a"),
-		});
-		await engine.decideApproval(
-			first.id,
-			{ decision: "changes_requested", reason: "x".repeat(5000) },
-			operator,
-		);
+		setFile("ideas/rev/assessment.md", "a");
+		await decide(first.id, "changes_requested", "x".repeat(5000));
 
-		const again = await waitFor(async () => {
-			const leased = await engine.leaseJob(workerId);
-			return leased?.runId === runId ? leased : undefined;
-		});
+		const again = await leaseFor(runId);
 		const revision = again.runContext.revision as { reason: string; previousArtefacts: unknown[] };
 		expect(revision.previousArtefacts).toEqual([
 			{ type: "assessment", repo: "me/incubator", path: "ideas/rev/assessment.md" },
@@ -310,7 +279,7 @@ describe("an approval step with bind", () => {
 	it("does not carry the reason on to a step after the approval (#109)", async () => {
 		const key = uniqueKey("revnext");
 		const base = definition(key, "draft");
-		await engine.registerDefinition(
+		await engine.runs.registerDefinition(
 			{
 				...base,
 				steps: {
@@ -333,31 +302,16 @@ describe("an approval step with bind", () => {
 			},
 			operator,
 		);
-		const { runId } = await engine.startRun({ definitionKey: key }, operator);
-		const lease = async () =>
-			waitFor(async () => {
-				const leased = await engine.leaseJob(workerId);
-				return leased?.runId === runId ? leased : undefined;
-			});
-		files.set("me/incubator:ideas/next/assessment.md", {
-			commitSha: sha("a"),
-			contentHash: hash("a"),
-		});
+		const { runId } = await engine.runs.start({ definitionKey: key }, operator);
+		const lease = () => leaseFor(runId);
+		setFile("ideas/next/assessment.md", "a");
 
 		await finish(await lease(), [ref("ideas/next/assessment.md", "a")]);
-		await engine.decideApproval(
-			(await approvalOf(runId)).id,
-			{ decision: "changes_requested", reason: "tighten it" },
-			operator,
-		);
+		await decide((await approvalOf(runId)).id, "changes_requested", "tighten it");
 		const again = await lease();
 		expect(again.runContext).toHaveProperty("revision");
 		await finish(again, [ref("ideas/next/assessment.md", "a")]);
-		await engine.decideApproval(
-			(await approvalOf(runId)).id,
-			{ decision: "approved", reason: "ok" },
-			operator,
-		);
+		await decide((await approvalOf(runId)).id, "approved", "ok");
 
 		const publish = await lease();
 		expect(publish.stepKey).toBe("publish");
@@ -375,7 +329,7 @@ describe("definitions", () => {
 	it("reject a bind that does not name an agent_task with produces", async () => {
 		const key = uniqueKey("badbind");
 		for (const bind of ["review", "nowhere"]) {
-			await expect(engine.registerDefinition(definition(key, bind), operator)).rejects.toThrow(
+			await expect(engine.runs.registerDefinition(definition(key, bind), operator)).rejects.toThrow(
 				/must be an agent_task step that declares produces/,
 			);
 		}
@@ -385,12 +339,15 @@ describe("definitions", () => {
 describe("what the approval view shows the operator (#53)", () => {
 	it("carries each bound artefact's id and the producing step's final message", async () => {
 		const { runId, job } = await startRun("draft");
-		await engine.finishJob(job.stepRunId, workerId, {
-			status: "completed",
-			outcome: "done",
-			output: { result: "Wrote the assessment." },
-			artefacts: [ref("ideas/e/assessment.md", "e")],
-		});
+		await engine.workers.finishJob(
+			{ stepRunId: job.stepRunId, workerId },
+			{
+				status: "completed",
+				outcome: "done",
+				output: { result: "Wrote the assessment." },
+				artefacts: [ref("ideas/e/assessment.md", "e")],
+			},
+		);
 		const { view } = await approvalOf(runId);
 		const { rows } = await db.query("select id from artefact where run_id = $1", [runId]);
 		expect(view.artefacts).toMatchObject([{ id: rows[0].id, path: "ideas/e/assessment.md" }]);
@@ -399,12 +356,15 @@ describe("what the approval view shows the operator (#53)", () => {
 
 	it("carries the pull request the worker opened (#87)", async () => {
 		const { runId, job } = await startRun("draft");
-		await engine.finishJob(job.stepRunId, workerId, {
-			status: "completed",
-			outcome: "done",
-			output: { result: "Done.", pullRequestUrl: "https://github.com/me/incubator/pull/12" },
-			artefacts: [ref("ideas/f/assessment.md", "f")],
-		});
+		await engine.workers.finishJob(
+			{ stepRunId: job.stepRunId, workerId },
+			{
+				status: "completed",
+				outcome: "done",
+				output: { result: "Done.", pullRequestUrl: "https://github.com/me/incubator/pull/12" },
+				artefacts: [ref("ideas/f/assessment.md", "f")],
+			},
+		);
 		expect((await approvalOf(runId)).view.pullRequestUrl).toBe(
 			"https://github.com/me/incubator/pull/12",
 		);
@@ -418,17 +378,20 @@ describe("what the approval view shows the operator (#53)", () => {
 		"https://github.com/me/incubator/issues/12",
 	])("ignores %s as a pull request URL", async (url) => {
 		const { runId, job } = await startRun("draft");
-		await engine.finishJob(job.stepRunId, workerId, {
-			status: "completed",
-			outcome: "done",
-			output: { result: "Done.", pullRequestUrl: url },
-			artefacts: [ref("ideas/g/assessment.md", "e")],
-		});
+		await engine.workers.finishJob(
+			{ stepRunId: job.stepRunId, workerId },
+			{
+				status: "completed",
+				outcome: "done",
+				output: { result: "Done.", pullRequestUrl: url },
+				artefacts: [ref("ideas/g/assessment.md", "e")],
+			},
+		);
 		expect((await approvalOf(runId)).view.pullRequestUrl).toBeNull();
 	});
 
 	it("has no agent message when nothing is bound", async () => {
-		const created = await engine.createApproval(
+		const created = await engine.approvals.create(
 			{
 				kind: "stage_gate",
 				risk: "low",
@@ -460,14 +423,11 @@ describe("artefacts on a run branch", () => {
 
 	it("asks the resolver about that branch when approving", async () => {
 		const { runId, job } = await startRun("draft");
-		files.set("me/incubator:ideas/br2/assessment.md", {
-			commitSha: sha("a"),
-			contentHash: hash("a"),
-		});
+		setFile("ideas/br2/assessment.md", "a");
 		await finish(job, [onBranch("ideas/br2/assessment.md", "a")]);
 		const { id } = await approvalOf(runId);
 		lookups.length = 0;
-		await engine.decideApproval(id, { decision: "approved", reason: "ok" }, operator);
+		await engine.approvals.decide(id, { decision: "approved", reason: "ok" }, operator);
 		expect(lookups).toEqual([
 			{ repo: "me/incubator", path: "ideas/br2/assessment.md", ref: BRANCH },
 		]);
@@ -478,9 +438,9 @@ describe("artefacts on a run branch", () => {
 		await finish(job, [onBranch("ideas/br3/assessment.md", "a")]);
 		const { id } = await approvalOf(runId);
 		await expect(
-			engine.decideApproval(id, { decision: "approved", reason: "ok" }, operator),
+			engine.approvals.decide(id, { decision: "approved", reason: "ok" }, operator),
 		).rejects.toThrow(ArtefactVerificationError);
-		expect((await engine.getApproval(id)).status).toBe("pending");
+		expect((await engine.approvals.get(id)).status).toBe("pending");
 	});
 
 	// Approving grants something, so it checks what is being approved. Saying no grants nothing,
@@ -492,7 +452,7 @@ describe("artefacts on a run branch", () => {
 			await finish(job, [onBranch(`ideas/br-${decision}/assessment.md`, "a")]);
 			const { id } = await approvalOf(runId);
 			lookups.length = 0;
-			const result = await engine.decideApproval(id, { decision, reason: "no" }, operator);
+			const result = await engine.approvals.decide(id, { decision, reason: "no" }, operator);
 			expect(result.result).toBe("decided");
 			expect(lookups).toEqual([]);
 		},

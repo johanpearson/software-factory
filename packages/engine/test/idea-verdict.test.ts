@@ -56,9 +56,9 @@ beforeAll(async () => {
 	});
 	await bare.start();
 	db = await ownerClient();
-	const { code } = await engine.createEnrolmentCode(operator);
+	const { code } = await engine.workers.createEnrolmentCode(operator);
 	workerId = (
-		await engine.enrolWorker({
+		await engine.workers.enrol({
 			code,
 			name: "verdict",
 			capabilities: { runtimeProfiles: [], tools: [] },
@@ -105,13 +105,13 @@ const definition = (key: string, type: string) => ({
 async function atGate(text: string, type = "opportunity_assessment") {
 	const path = `ideas/i${n++}/opportunity-assessment.md`;
 	files.set(path, text);
-	const idea = await engine.createIdea(
+	const idea = await engine.ideas.create(
 		{ title: "Idea", description: "", tags: [], source: "manual" },
 		operator,
 	);
 	const key = uniqueKey("verdict");
-	await engine.registerDefinition(definition(key, type), operator);
-	const { runId } = await engine.startRun(
+	await engine.runs.registerDefinition(definition(key, type), operator);
+	const { runId } = await engine.runs.start(
 		{ definitionKey: key, context: { ideaId: idea.id } },
 		operator,
 	);
@@ -120,7 +120,7 @@ async function atGate(text: string, type = "opportunity_assessment") {
 		idea.id,
 	]);
 	const job = await waitFor(async () => {
-		const leased: JobLease | null = await engine.leaseJob(workerId);
+		const leased: JobLease | null = await engine.workers.leaseJob(workerId);
 		return leased?.runId === runId ? leased : undefined;
 	});
 	const ref: ArtefactRef = {
@@ -130,11 +130,14 @@ async function atGate(text: string, type = "opportunity_assessment") {
 		commitSha: sha("a"),
 		contentHash: hashOf(text),
 	};
-	await engine.finishJob(job.stepRunId, workerId, {
-		status: "completed",
-		outcome: "done",
-		artefacts: [ref],
-	});
+	await engine.workers.finishJob(
+		{ stepRunId: job.stepRunId, workerId },
+		{
+			status: "completed",
+			outcome: "done",
+			artefacts: [ref],
+		},
+	);
 	const step = await currentStep(db, runId);
 	const { rows } = await db.query("select id from approval where step_run_id = $1", [step.id]);
 	return { ideaId: idea.id, runId, approvalId: rows[0].id as string };
@@ -143,7 +146,7 @@ async function atGate(text: string, type = "opportunity_assessment") {
 const ideaRow = async (id: string) =>
 	(await db.query("select status, verdict, score from idea where id = $1", [id])).rows[0];
 const decide = (id: string, decision: "approved" | "rejected" | "changes_requested", e = engine) =>
-	e.decideApproval(id, { decision, reason: "because" }, operator);
+	e.approvals.decide(id, { decision, reason: "because" }, operator);
 
 describe("deciding the opportunity acceptance gate", () => {
 	it("approving accepts the idea and copies verdict and score from the document", async () => {
@@ -186,7 +189,7 @@ describe("deciding the opportunity acceptance gate", () => {
 			const g = await atGate(doc("verdict: maybe\nscore: 50"));
 			await expect(decide(g.approvalId, "approved")).rejects.toThrow(ArtefactVerificationError);
 			expect(await ideaRow(g.ideaId)).toMatchObject({ status: "assessing" });
-			expect((await engine.getApproval(g.approvalId)).status).toBe("pending");
+			expect((await engine.approvals.get(g.approvalId)).status).toBe("pending");
 		});
 
 		it("still lets the operator reject it, without numbers", async () => {
@@ -216,7 +219,7 @@ describe("deciding the opportunity acceptance gate", () => {
 			served.set([...files.keys()].at(-1) as string, doc("verdict: pursue\nscore: 99"));
 			await expect(decide(g.approvalId, "approved")).rejects.toThrow(/hash/);
 			expect(await ideaRow(g.ideaId)).toMatchObject({ status: "assessing", score: null });
-			expect((await engine.getApproval(g.approvalId)).status).toBe("pending");
+			expect((await engine.approvals.get(g.approvalId)).status).toBe("pending");
 		});
 
 		it("fails closed when the engine has no way to read content", async () => {
@@ -224,7 +227,7 @@ describe("deciding the opportunity acceptance gate", () => {
 			await expect(decide(g.approvalId, "approved", bare)).rejects.toThrow(
 				ArtefactVerificationError,
 			);
-			expect((await engine.getApproval(g.approvalId)).status).toBe("pending");
+			expect((await engine.approvals.get(g.approvalId)).status).toBe("pending");
 		});
 	});
 

@@ -200,7 +200,7 @@ describe("GitHubArtefacts safety", () => {
 /** A pending approval bound to the file as it is now; returns the approval and artefact ids. */
 async function approvalFor(path: string, content: string, branch?: string) {
 	const commitSha = github.commit(REPO, path, content, branch);
-	const approval = await engine.createApproval(
+	const approval = await engine.approvals.create(
 		{
 			kind: "merge",
 			risk: "medium",
@@ -230,7 +230,7 @@ async function approvalFor(path: string, content: string, branch?: string) {
 describe("approvals with the real resolver", () => {
 	it("decides normally while the file is unchanged", async () => {
 		const { approvalId } = await approvalFor(nextPath(), "v1");
-		const result = await engine.decideApproval(
+		const result = await engine.approvals.decide(
 			approvalId,
 			{ decision: "approved", reason: "ok" },
 			operator,
@@ -242,7 +242,7 @@ describe("approvals with the real resolver", () => {
 		const path = nextPath();
 		const { approvalId } = await approvalFor(path, "v1");
 		const newSha = github.commit(REPO, path, "v2");
-		const result = await engine.decideApproval(
+		const result = await engine.approvals.decide(
 			approvalId,
 			{ decision: "approved", reason: "ok" },
 			operator,
@@ -258,14 +258,14 @@ describe("approvals with the real resolver", () => {
 		const { approvalId } = await approvalFor(path, "v1");
 		github.commit(REPO, path, null);
 		await expect(
-			engine.decideApproval(approvalId, { decision: "approved", reason: "ok" }, operator),
+			engine.approvals.decide(approvalId, { decision: "approved", reason: "ok" }, operator),
 		).rejects.toThrow(/no longer exists/);
 	});
 });
 
 describe("approvals for a document on a run branch (#107)", () => {
 	const decide = (id: string, decision: "approved" | "rejected") =>
-		engine.decideApproval(id, { decision, reason: "because" }, operator);
+		engine.approvals.decide(id, { decision, reason: "because" }, operator);
 
 	it("can be approved while the pull request is unmerged", async () => {
 		const { approvalId } = await approvalFor(nextPath(), "draft", RUN_BRANCH);
@@ -341,7 +341,7 @@ describe("GET /artefacts/:id/content", () => {
 	it("answers 409 when the bytes at the commit do not match the recorded hash", async () => {
 		const path = nextPath();
 		const commitSha = github.commit(REPO, path, "real bytes");
-		await engine.createApproval(
+		await engine.approvals.create(
 			{
 				kind: "merge",
 				risk: "low",

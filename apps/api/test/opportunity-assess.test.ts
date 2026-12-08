@@ -24,16 +24,25 @@ afterAll(() => engine?.stop());
 // Other tests share the queue, so keep leasing until the job for this run turns up.
 async function leaseRun(workerId: string, runId: string): Promise<JobLease> {
 	for (let i = 0; i < 40; i++) {
-		const job = await engine.leaseJob(workerId);
+		const job = await engine.workers.leaseJob(workerId);
 		if (job?.runId === runId) return job;
 		await new Promise((r) => setTimeout(r, 250));
 	}
 	throw new Error("the assessment job was never leased");
 }
 
+async function enrolAssessor() {
+	const { code } = await engine.workers.createEnrolmentCode(operator);
+	return engine.workers.enrol({
+		code,
+		name: "assess",
+		capabilities: { runtimeProfiles: [], tools: [] },
+	});
+}
+
 describe("opportunity.assess", () => {
 	it("hands the worker the idea, then holds the reported assessment at the acceptance gate", async () => {
-		const idea = await engine.createIdea(
+		const idea = await engine.ideas.create(
 			{
 				title: "Issue picker",
 				description: "Pick my next issue.",
@@ -42,14 +51,9 @@ describe("opportunity.assess", () => {
 			},
 			operator,
 		);
-		const { runId } = await engine.startIdeaAssessment(idea.id, operator);
+		const { runId } = await engine.ideas.startAssessment(idea.id, operator);
 
-		const { code } = await engine.createEnrolmentCode(operator);
-		const { workerId } = await engine.enrolWorker({
-			code,
-			name: "assess",
-			capabilities: { runtimeProfiles: [], tools: [] },
-		});
+		const { workerId } = await enrolAssessor();
 		const job = await leaseRun(workerId, runId);
 
 		// The worker expands {ideaId} from this context.
@@ -66,15 +70,18 @@ describe("opportunity.assess", () => {
 			commitSha: "a".repeat(40),
 			contentHash: "sha256:abc",
 		};
-		await engine.finishJob(job.stepRunId, workerId, {
-			status: "completed",
-			outcome: "done",
-			output: { result: "Pursue: a clear gap." },
-			artefacts: [doc],
-		});
+		await engine.workers.finishJob(
+			{ stepRunId: job.stepRunId, workerId },
+			{
+				status: "completed",
+				outcome: "done",
+				output: { result: "Pursue: a clear gap." },
+				artefacts: [doc],
+			},
+		);
 
-		const [gate] = await engine
-			.listApprovals({ status: "pending" })
+		const [gate] = await engine.approvals
+			.list({ status: "pending" })
 			.then((all) => all.filter((a) => a.runId === runId));
 		expect(gate).toMatchObject({
 			kind: "stage_gate",

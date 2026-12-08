@@ -6,7 +6,7 @@ import { UnauthenticatedError } from "./auth/index.ts";
 import { type ArtefactContentReader, contentHashOf } from "./github-artefacts.ts";
 
 export interface ArtefactsDeps {
-	engine: Pick<WorkflowEngine, "getArtefact">;
+	engine: Pick<WorkflowEngine, "runs">;
 	/** Absent when no GitHub token or repository is configured. */
 	artefacts?: ArtefactContentReader;
 }
@@ -21,7 +21,7 @@ export function registerArtefactRoutes(app: FastifyInstance, deps: ArtefactsDeps
 		if (request.auth.actor.type !== "operator") {
 			throw new ForbiddenError("only the operator reads artefact content");
 		}
-		const ref = await deps.engine.getArtefact(IdParams.parse(request.params).id);
+		const ref = await deps.engine.runs.getArtefact(IdParams.parse(request.params).id);
 		if (!deps.artefacts) {
 			return reply.code(503).send({ error: "artefacts_unavailable" });
 		}

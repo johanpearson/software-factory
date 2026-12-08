@@ -53,9 +53,9 @@ const operator = { type: "operator", id: "operator" } as const;
 for (const definition of loadWorkflowFiles(
 	fileURLToPath(new URL("../../../ai", import.meta.url)),
 )) {
-	await engine.registerDefinition(definition, operator);
+	await engine.runs.registerDefinition(definition, operator);
 }
-await engine.registerDefinition(
+await engine.runs.registerDefinition(
 	{
 		key: "e2e.brief",
 		version: 1,
@@ -77,11 +77,11 @@ await engine.registerDefinition(
 	},
 	operator,
 );
-await engine.startRun({ definitionKey: "e2e.brief" }, operator);
+await engine.runs.start({ definitionKey: "e2e.brief" }, operator);
 
 // A run whose first attempt hit the usage limit, as a worker would report it (#50). The engine
 // requeues it, so the run page shows a paused attempt and a queued one.
-await engine.registerDefinition(
+await engine.runs.registerDefinition(
 	{
 		key: "e2e.paused",
 		version: 1,
@@ -97,19 +97,19 @@ await engine.registerDefinition(
 	},
 	operator,
 );
-const { runId: pausedRunId } = await engine.startRun({ definitionKey: "e2e.paused" }, operator);
-const { code: enrolmentCode } = await engine.createEnrolmentCode(operator);
-const { workerId } = await engine.enrolWorker({
+const { runId: pausedRunId } = await engine.runs.start({ definitionKey: "e2e.paused" }, operator);
+const { code: enrolmentCode } = await engine.workers.createEnrolmentCode(operator);
+const { workerId } = await engine.workers.enrol({
 	code: enrolmentCode,
 	name: "e2e-worker",
 	capabilities: { runtimeProfiles: [], tools: [] },
 });
 /** Plays a worker: leases jobs until the one for this run turns up, then reports its result. */
-async function workAs(runId: string, result: Parameters<typeof engine.finishJob>[2]) {
+async function workAs(runId: string, result: Parameters<typeof engine.workers.finishJob>[1]) {
 	for (;;) {
-		const job = await engine.leaseJob(workerId);
+		const job = await engine.workers.leaseJob(workerId);
 		if (job?.runId === runId) {
-			await engine.finishJob(job.stepRunId, workerId, result);
+			await engine.workers.finishJob({ stepRunId: job.stepRunId, workerId }, result);
 			return;
 		}
 		await new Promise((r) => setTimeout(r, 250));
@@ -124,7 +124,7 @@ await workAs(pausedRunId, {
 
 // The Stage 1 shape: a step produces the assessment, the worker pushes it and opens a pull request,
 // and the gate is bound to it. This is how the card gets the agent's message and the PR link.
-await engine.registerDefinition(
+await engine.runs.registerDefinition(
 	{
 		key: "e2e.assess",
 		version: 1,
@@ -154,7 +154,7 @@ await engine.registerDefinition(
 	},
 	operator,
 );
-const { runId: assessRunId } = await engine.startRun({ definitionKey: "e2e.assess" }, operator);
+const { runId: assessRunId } = await engine.runs.start({ definitionKey: "e2e.assess" }, operator);
 await workAs(assessRunId, {
 	status: "completed",
 	outcome: "done",

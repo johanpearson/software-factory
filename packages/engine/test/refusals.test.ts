@@ -34,27 +34,27 @@ afterAll(async () => {
 });
 
 async function enrolWorker(name: string) {
-	const { code } = await engine.createEnrolmentCode(operator);
-	return engine.enrolWorker({ code, name, capabilities: { runtimeProfiles: [], tools: [] } });
+	const { code } = await engine.workers.createEnrolmentCode(operator);
+	return engine.workers.enrol({ code, name, capabilities: { runtimeProfiles: [], tools: [] } });
 }
 
 describe("things that do not exist", () => {
 	it.each([
-		["a definition", () => engine.startRun({ definitionKey: "no.such.definition" }, operator)],
-		["a step run", () => engine.completeStep(MISSING, { outcome: "done" }, operator)],
+		["a definition", () => engine.runs.start({ definitionKey: "no.such.definition" }, operator)],
+		["a step run", () => engine.runs.completeStep(MISSING, { outcome: "done" }, operator)],
 		[
 			"an approval",
-			() => engine.decideApproval(MISSING, { decision: "approved", reason: "ok" }, operator),
+			() => engine.approvals.decide(MISSING, { decision: "approved", reason: "ok" }, operator),
 		],
-		["an artefact", () => engine.getArtefact(MISSING)],
+		["an artefact", () => engine.runs.getArtefact(MISSING)],
 	])("%s is reported as not found", async (_name, call) => {
 		await expect(call()).rejects.toBeInstanceOf(NotFoundError);
 	});
 
 	it("refuses a version that was never registered, even when others exist", async () => {
 		const key = uniqueKey("versions");
-		await engine.registerDefinition(draftReviewDefinition(key), operator);
-		await expect(engine.startRun({ definitionKey: key, version: 2 }, operator)).rejects.toThrow(
+		await engine.runs.registerDefinition(draftReviewDefinition(key), operator);
+		await expect(engine.runs.start({ definitionKey: key, version: 2 }, operator)).rejects.toThrow(
 			`no definition ${key}@2`,
 		);
 	});
@@ -63,7 +63,7 @@ describe("things that do not exist", () => {
 describe("listing workers", () => {
 	it("shows an enrolled worker and never its token", async () => {
 		const { workerId, token } = await enrolWorker("listed");
-		const workers = await engine.listWorkers();
+		const workers = await engine.workers.list();
 		const listed = workers.find((w) => w.id === workerId);
 		expect(listed?.name).toBe("listed");
 		expect(JSON.stringify(workers)).not.toContain(token);
@@ -74,16 +74,18 @@ describe("a heartbeat for a step that is no longer running", () => {
 	it("ends the lease and tells the worker it lost it", async () => {
 		const { workerId } = await enrolWorker("stale");
 		const key = uniqueKey("stale-beat");
-		await engine.registerDefinition(draftReviewDefinition(key), operator);
-		const { runId } = await engine.startRun({ definitionKey: key }, operator);
+		await engine.runs.registerDefinition(draftReviewDefinition(key), operator);
+		const { runId } = await engine.runs.start({ definitionKey: key }, operator);
 		const job = await waitFor(async () => {
-			const leased = await engine.leaseJob(workerId);
+			const leased = await engine.workers.leaseJob(workerId);
 			return leased?.runId === runId ? leased : undefined;
 		});
 		// The step fails while the worker still holds its lease, as a deadline would make it.
-		await engine.failStep(job.stepRunId, { error: "deadline" }, operator);
+		await engine.runs.failStep(job.stepRunId, { error: "deadline" }, operator);
 
-		await expect(engine.heartbeat(job.stepRunId, workerId)).rejects.toBeInstanceOf(LeaseLostError);
+		await expect(
+			engine.workers.heartbeat({ stepRunId: job.stepRunId, workerId }),
+		).rejects.toBeInstanceOf(LeaseLostError);
 
 		const { rows } = await db.query("select end_reason from job_lease where step_run_id = $1", [
 			job.stepRunId,

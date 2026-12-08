@@ -48,7 +48,7 @@ async function enrol(name = "wsl") {
 
 async function queueRun() {
 	const key = `http.${randomUUID().slice(0, 8)}`;
-	await engine.registerDefinition(
+	await engine.runs.registerDefinition(
 		{
 			key,
 			version: 1,
@@ -64,7 +64,7 @@ async function queueRun() {
 		},
 		operator,
 	);
-	return (await engine.startRun({ definitionKey: key }, operator)).runId;
+	return (await engine.runs.start({ definitionKey: key }, operator)).runId;
 }
 
 async function leaseOver(headers: Record<string, string>, runId: string) {

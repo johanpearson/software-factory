@@ -8,8 +8,9 @@ import { loadWorkflowFiles } from "../src/workflow-files.ts";
 export const SHIPPED_AI_DIR = fileURLToPath(new URL("../../../ai", import.meta.url));
 
 export async function registerShippedWorkflows(
-	engine: Pick<WorkflowEngine, "registerDefinition">,
+	engine: Pick<WorkflowEngine, "runs">,
 	actor: Actor,
 ): Promise<void> {
-	for (const def of loadWorkflowFiles(SHIPPED_AI_DIR)) await engine.registerDefinition(def, actor);
+	for (const def of loadWorkflowFiles(SHIPPED_AI_DIR))
+		await engine.runs.registerDefinition(def, actor);
 }
