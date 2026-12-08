@@ -67,11 +67,7 @@ beforeEach(async () => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-// These run real git, which takes 5 to 10 seconds a test on a loaded machine; the default 5 s
-// timeout made a different one fail on each run.
-const GIT_TEST_TIMEOUT = 30_000;
-
-describe("pull request after the push (#87)", { timeout: GIT_TEST_TIMEOUT }, () => {
+describe("pull request after the push (#87)", () => {
 	it("opens one for the run branch once the push has succeeded and returns its URL", async () => {
 		const seen: { branch: string; title: string; remoteHadBranch: boolean }[] = [];
 		const opener: PullRequestOpener = async (pr) => {
@@ -126,7 +122,7 @@ describe("pull request after the push (#87)", { timeout: GIT_TEST_TIMEOUT }, () 
 	});
 });
 
-describe("createGitPublisher", { timeout: GIT_TEST_TIMEOUT }, () => {
+describe("createGitPublisher", () => {
 	it("commits a declared file as the factory, pushes the run branch and returns the reference", async () => {
 		const { artefacts, leftOut } = await (await publisher()).publish(input());
 
