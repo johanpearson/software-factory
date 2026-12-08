@@ -49,7 +49,14 @@ describe("duplicated code", () => {
 	it("finds a function that repeats another with only names and literals changed", () => {
 		const { duplicates } = analyse("x.ts", `${twin("a", "2")}\n${twin("b", "'x'")}`);
 		expect(duplicates).toEqual([
-			{ name: "b", line: 2, lines: 1, nodes: expect.any(Number), original: { name: "a", line: 1 } },
+			{
+				kind: "function",
+				name: "b",
+				line: 2,
+				lines: 1,
+				nodes: expect.any(Number),
+				original: { name: "a", line: 1 },
+			},
 		]);
 	});
 
@@ -62,6 +69,63 @@ describe("duplicated code", () => {
 		const outer = (name: string) => `function ${name}(xs) { return xs.map((x) => x + 1); }`;
 		const { duplicates } = analyse("x.ts", `${outer("a")}\n${outer("b")}`);
 		expect(duplicates.map((d) => d.name)).toEqual(["b"]);
+	});
+});
+
+describe("duplicated blocks", () => {
+	// Four statements of about 40 syntax-tree nodes, over the minimum block size.
+	const steps = ({ row, value }: { row: string; value: string }) =>
+		`const ${row} = await db.select({ id: t.id }).from(t).where(eq(t.id, ${value}));
+		if (!${row}) throw new NotFoundError(${value});
+		const owner = ${row}.ownerId;`;
+	const blocks = (code: { source: string }) =>
+		analyse("x.ts", code.source).duplicates.filter((d) => d.kind === "block");
+
+	it("finds statements copied into another function, with only names and literals changed", () => {
+		const source = `async function a(id) {
+			log("a");
+			${steps({ row: "row", value: "id" })}
+			return owner;
+		}
+		async function b(key) {
+			const started = Date.now();
+			${steps({ row: "found", value: "key" })}
+			return [owner, started];
+		}`;
+		expect(blocks({ source })).toEqual([
+			{
+				kind: "block",
+				name: "b",
+				line: 10,
+				lines: 3,
+				nodes: expect.any(Number),
+				original: { name: "a", line: 3 },
+			},
+		]);
+	});
+
+	it("reports overlapping matches as one block, and keeps property names", () => {
+		const twice = `${steps({ row: "row", value: "id" })}\n${steps({ row: "row", value: "id" }).replace("ownerId", "creatorId")}`;
+		const source = `async function a(id) { ${twice} }\nasync function b(id) { f(); ${twice} }`;
+		expect(blocks({ source }).map((d) => [d.name, d.lines])).toEqual([["b", 6]]);
+		const changed = `async function a(id) { ${steps({ row: "row", value: "id" })} }
+		async function b(id) { f(); ${steps({ row: "row", value: "id" }).replace("t.id }", "t.key }")} }`;
+		expect(blocks({ source: changed })).toEqual([]);
+	});
+
+	it("ignores copies below the minimum size, and blocks inside a copied function", () => {
+		const small = "function a() { const x = f(1); g(x); }\nfunction b() { const y = f(2); g(y); }";
+		expect(blocks({ source: small })).toEqual([]);
+		const whole = `async function a(id) { ${steps({ row: "row", value: "id" })} }\nasync function b(id) { ${steps({ row: "row", value: "id" })} }`;
+		expect(analyse("x.ts", whole).duplicates.map((d) => d.kind)).toEqual(["function"]);
+	});
+
+	it("reports a copied block once, not again for a copied function inside it", () => {
+		const helper = "const count = (xs) => xs.filter((x) => x.size > 2).map((x) => x.count + 1);";
+		const source = `${steps({ row: "a", value: "id" })}\n${helper}
+		log();
+		${steps({ row: "b", value: "id" })}\n${helper.replace("count", "tally")}`;
+		expect(analyse("x.ts", source).duplicates.map((d) => [d.kind, d.line])).toEqual([["block", 6]]);
 	});
 });
 

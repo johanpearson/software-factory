@@ -3,10 +3,70 @@
 // copy. Property names are kept: reading `a.start` and `a.end` is different code.
 import { isPropertyName, type Node, nodesIn } from "./ast.ts";
 
-/** What to compare: functions are compared without names, assertions keep them. */
+/**
+ * The smallest copied block reported, in syntax-tree nodes. Calibrated against CodeScene on
+ * 2026-12-08 (#146): from 35 it still flags `engine.ts` and leaves `run-job.test.ts`, whose
+ * repeated four-statement test setup is 34 nodes, and `schema.ts` alone, as CodeScene does.
+ */
+export const MIN_BLOCK_NODES = 35;
+
+export type Blanking = "names-and-literals" | "literals";
+
+/** A subtree's shape as a number, and its size in syntax-tree nodes. */
+interface Shaped {
+	id: number;
+	nodes: number;
+}
+
+const NAMES = new Set(["Identifier", "PrivateIdentifier"]);
+
+/**
+ * Numbers each subtree by its shape: its node types, operators and the names not blanked, never
+ * literal values. Two subtrees get the same number when they have the same shape. Each node is
+ * shaped once, so shaping every statement in a file is linear in its size.
+ */
+function shaper(blank: Blanking): (node: Node) => Shaped {
+	const ids = new Map<string, number>();
+	const known = new WeakMap<Node, Shaped>();
+	const keepsNames = blank === "literals";
+	const shape = (node: Node, isProperty: boolean): Shaped => {
+		const seen = known.get(node);
+		if (seen) return seen;
+		const parts = ownParts(node, isProperty || keepsNames);
+		let nodes = 1;
+		for (const { key, child } of childEntries(node)) {
+			const inner = shape(child, isPropertyName(node, key));
+			parts.push(`${key}:${inner.id}`);
+			nodes += inner.nodes;
+		}
+		const text = parts.join(" ");
+		const id = ids.get(text) ?? ids.size;
+		ids.set(text, id);
+		const shaped = { id, nodes };
+		known.set(node, shaped);
+		return shaped;
+	};
+	return (node) => shape(node, false);
+}
+
+/** What a node says about itself: its type, any operator, and its name if names are kept. */
+function ownParts(node: Node, keepsName: boolean): string[] {
+	const parts = [node.type];
+	if (typeof node.operator === "string") parts.push(node.operator);
+	if (keepsName && NAMES.has(node.type)) parts.push(node.name as string);
+	return parts;
+}
+
+function childEntries(node: Node): { key: string; child: Node }[] {
+	return Object.entries(node).flatMap(([key, value]) =>
+		key === "parent" ? [] : nodesIn(value).map((child) => ({ key, child })),
+	);
+}
+
+/** What to compare: a list of nodes per item, and what to blank out. */
 export interface Shape<T> {
 	of: (item: T) => Node[];
-	blank: "names-and-literals" | "literals";
+	blank: Blanking;
 }
 
 export interface Copy<T> {
@@ -18,9 +78,12 @@ export interface Copy<T> {
 
 /** Each item with the same shape as an earlier item, paired with the first item of that shape. */
 export function findCopies<T>(items: T[], shape: Shape<T>): Copy<T>[] {
+	const shapeOf = shaper(shape.blank);
 	const firsts = new Map<string, T>();
 	return items.flatMap((item) => {
-		const { key, nodes } = fingerprint(shape.of(item), shape);
+		const shaped = shape.of(item).map(shapeOf);
+		const key = shaped.map((s) => s.id).join(",");
+		const nodes = shaped.reduce((sum, s) => sum + s.nodes, 0);
 		const original = firsts.get(key);
 		if (original === undefined) {
 			firsts.set(key, item);
@@ -30,31 +93,148 @@ export function findCopies<T>(items: T[], shape: Shape<T>): Copy<T>[] {
 	});
 }
 
-const NAMES = new Set(["Identifier", "PrivateIdentifier"]);
-
-/** The nodes' shape: their types, operators and the names not blanked. Never literal values. */
-function fingerprint(roots: Node[], { blank }: Pick<Shape<unknown>, "blank">) {
-	const print: Print = { parts: [], nodes: 0, keepsNames: blank === "literals" };
-	for (const root of roots) printNode(root, false, print);
-	return { key: print.parts.join(" "), nodes: print.nodes };
-}
-
-interface Print {
-	parts: string[];
+/** A run of consecutive statements that repeats an earlier run in the file. */
+export interface CopiedBlock {
+	/** Source offsets of the copy. */
+	start: number;
+	end: number;
+	/** Syntax-tree nodes in the copy. */
 	nodes: number;
-	keepsNames: boolean;
+	/** Source offset where the first matching original starts. */
+	originalStart: number;
 }
 
-function printNode(node: Node, isProperty: boolean, print: Print): void {
-	print.nodes++;
-	print.parts.push(node.type);
-	if (typeof node.operator === "string") print.parts.push(node.operator);
-	const keepsName = isProperty || print.keepsNames;
-	if (keepsName && NAMES.has(node.type)) print.parts.push(node.name as string);
-	print.parts.push("(");
-	for (const [key, value] of Object.entries(node)) {
-		if (key === "parent") continue;
-		for (const child of nodesIn(value)) printNode(child, isPropertyName(node, key), print);
+/**
+ * Runs of consecutive statements, anywhere in the file, whose shape matches an earlier run with
+ * names and literal values blanked, at least `minNodes` syntax-tree nodes long. Overlapping
+ * matches in one statement list merge into one copied block, and a copy inside another reported
+ * copy is not reported again.
+ */
+export function findCopiedBlocks(program: Node, minNodes: number): CopiedBlock[] {
+	const shapeOf = shaper("names-and-literals");
+	const lists = statementLists(program).map((nodes) =>
+		nodes.map((node) => ({ node, ...shapeOf(node) })),
+	);
+	const seeds = lists.flatMap((list, index) => seedWindows({ list, index, minNodes }));
+	const regions = mergeOverlapping(pairWithOriginals(seeds), lists);
+	return outermost(regions);
+}
+
+type Statement = { node: Node } & Shaped;
+
+/** The shortest run starting at a statement that reaches the minimum size. */
+interface Window {
+	list: number;
+	from: number;
+	to: number;
+	key: string;
+	start: number;
+	end: number;
+}
+
+/** Everywhere code is a sequence: block bodies, switch cases, and an arrow's expression body. */
+function statementLists(program: Node): Node[][] {
+	const lists: Node[][] = [];
+	const visit = (node: Node): void => {
+		const list = statementsOf(node);
+		if (list.length > 0) lists.push(list);
+		for (const { child } of childEntries(node)) visit(child);
+	};
+	visit(program);
+	return lists;
+}
+
+const BLOCK_TYPES = new Set(["Program", "BlockStatement", "StaticBlock"]);
+
+function statementsOf(node: Node): Node[] {
+	if (BLOCK_TYPES.has(node.type)) return nodesIn(node.body);
+	if (node.type === "SwitchCase") return nodesIn(node.consequent);
+	if (node.type === "ArrowFunctionExpression" && node.expression === true)
+		return nodesIn(node.body);
+	return [];
+}
+
+function seedWindows(at: { list: Statement[]; index: number; minNodes: number }): Window[] {
+	const { list, index, minNodes } = at;
+	const windows: Window[] = [];
+	for (let from = 0; from < list.length; from++) {
+		let nodes = 0;
+		for (let to = from; to < list.length; to++) {
+			nodes += list[to]?.nodes ?? 0;
+			if (nodes < minNodes) continue;
+			const key = list.slice(from, to + 1).map((s) => s.id);
+			windows.push({
+				list: index,
+				from,
+				to,
+				key: key.join(","),
+				start: list[from]?.node.start ?? 0,
+				end: list[to]?.node.end ?? 0,
+			});
+			break;
+		}
 	}
-	print.parts.push(")");
+	return windows;
+}
+
+interface Match {
+	copy: Window;
+	original: Window;
+}
+
+/** Each window with the same key as an earlier window that it does not overlap. */
+function pairWithOriginals(windows: Window[]): Match[] {
+	const byKey = new Map<string, Window[]>();
+	const sorted = [...windows].sort((a, b) => a.start - b.start);
+	return sorted.flatMap((copy) => {
+		const earlier = byKey.get(copy.key) ?? [];
+		byKey.set(copy.key, [...earlier, copy]);
+		const original = earlier.find((w) => w.end <= copy.start);
+		return original ? [{ copy, original }] : [];
+	});
+}
+
+/** Overlapping copied windows in the same statement list are one copied block. */
+function mergeOverlapping(matches: Match[], lists: Statement[][]): CopiedBlock[] {
+	const ordered = [...matches].sort(
+		(a, b) => a.copy.list - b.copy.list || a.copy.from - b.copy.from,
+	);
+	const merged: { first: Match; list: number; from: number; to: number }[] = [];
+	for (const match of ordered) {
+		const last = merged.at(-1);
+		if (last && overlaps(last, match.copy)) {
+			last.to = Math.max(last.to, match.copy.to);
+		} else {
+			merged.push({
+				first: match,
+				list: match.copy.list,
+				from: match.copy.from,
+				to: match.copy.to,
+			});
+		}
+	}
+	return merged.map(({ first, list, from, to }) => {
+		const statements = (lists[list] ?? []).slice(from, to + 1);
+		return {
+			start: first.copy.start,
+			end: statements.at(-1)?.node.end ?? first.copy.end,
+			nodes: statements.reduce((sum, s) => sum + s.nodes, 0),
+			originalStart: first.original.start,
+		};
+	});
+}
+
+function overlaps(run: { list: number; to: number }, window: Window): boolean {
+	return run.list === window.list && window.from <= run.to;
+}
+
+function outermost(blocks: CopiedBlock[]): CopiedBlock[] {
+	const sorted = [...blocks].sort((a, b) => a.start - b.start || b.end - a.end);
+	const kept: CopiedBlock[] = [];
+	for (const block of sorted) {
+		if (!kept.some((outer) => outer.start <= block.start && block.end <= outer.end)) {
+			kept.push(block);
+		}
+	}
+	return kept;
 }

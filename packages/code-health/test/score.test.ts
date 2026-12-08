@@ -135,12 +135,14 @@ describe("scoreFile", () => {
 		expect(rules(file({}, { cohesion: 3 }))).toEqual(["low-cohesion"]);
 	});
 
-	it("flags duplicated functions from a minimum size", () => {
-		const copy = { name: "b", line: 7, lines: 4, original: { name: "a", line: 2 } };
-		const small = { ...copy, nodes: LIMITS.duplicateNodes - 1 };
-		expect(rules(file({}, { duplicates: [small] }))).toEqual([]);
-		const big = { ...copy, nodes: LIMITS.duplicateNodes };
-		expect(scoreFile(file({}, { duplicates: [big] }), { test: false }).findings).toMatchObject([
+	it.each([
+		["functions", "function", LIMITS.duplicateNodes],
+		["blocks", "block", LIMITS.duplicateBlockNodes],
+	] as const)("flags duplicated %s from a minimum size", (_, kind, min) => {
+		const copy = { kind, name: "b", line: 7, lines: 4, original: { name: "a", line: 2 } };
+		expect(rules(file({}, { duplicates: [{ ...copy, nodes: min - 1 }] }))).toEqual([]);
+		const big = file({}, { duplicates: [{ ...copy, nodes: min }] });
+		expect(scoreFile(big, { test: false }).findings).toMatchObject([
 			{ rule: "duplicated-code", line: 7 },
 		]);
 	});
