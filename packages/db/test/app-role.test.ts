@@ -2,7 +2,8 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { APP_ROLE } from "../src/migrate.ts";
 import { appendOnlyTables } from "../src/schema.ts";
-import { appRoleUrl, connect, ownerUrl, pgErrorCode } from "./helpers.ts";
+import { appRoleUrl, connect, ownerUrl } from "./helpers.ts";
+import { pgErrorCode } from "./pg-error-code.ts";
 
 const INSUFFICIENT_PRIVILEGE = "42501";
 
@@ -31,6 +32,18 @@ afterAll(async () => {
 	await app?.end();
 	await owner?.end();
 });
+
+/** Every way of changing or removing history fails with a privilege error. */
+async function expectTamperingBlocked(client: pg.Client, table: string) {
+	const column = table === "run_event" ? "type" : "action";
+	for (const statement of [
+		`update ${table} set ${column} = 'tampered'`,
+		`delete from ${table}`,
+		`truncate ${table}`,
+	]) {
+		expect(await pgErrorCode(client.query(statement)), statement).toBe(INSUFFICIENT_PRIVILEGE);
+	}
+}
 
 describe("app role privileges", () => {
 	it("has exactly SELECT and INSERT on append-only tables, and full CRUD elsewhere", async () => {
@@ -62,27 +75,13 @@ describe("app role privileges", () => {
 	});
 
 	it.each(appendOnlyTables)("cannot UPDATE, DELETE or TRUNCATE %s", async (table) => {
-		const column = table === "run_event" ? "type" : "action";
-		for (const statement of [
-			`update ${table} set ${column} = 'tampered'`,
-			`delete from ${table}`,
-			`truncate ${table}`,
-		]) {
-			expect(await pgErrorCode(app.query(statement)), statement).toBe(INSUFFICIENT_PRIVILEGE);
-		}
+		await expectTamperingBlocked(app, table);
 	});
 
 	it.each(appendOnlyTables)(
 		"blocks UPDATE, DELETE and TRUNCATE on %s for the owner too",
 		async (table) => {
-			const column = table === "run_event" ? "type" : "action";
-			for (const statement of [
-				`update ${table} set ${column} = 'tampered'`,
-				`delete from ${table}`,
-				`truncate ${table}`,
-			]) {
-				expect(await pgErrorCode(owner.query(statement)), statement).toBe(INSUFFICIENT_PRIVILEGE);
-			}
+			await expectTamperingBlocked(owner, table);
 		},
 	);
 

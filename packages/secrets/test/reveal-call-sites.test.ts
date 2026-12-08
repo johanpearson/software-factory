@@ -1,9 +1,7 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
+import { relative } from "node:path";
 import { expect, it } from "vitest";
-
-const root = fileURLToPath(new URL("../../..", import.meta.url));
+import { filesOutsideSecrets, repoRoot } from "./repo-files.ts";
 
 /**
  * Every non-test file allowed to call `reveal`. Adding a file here is the review point: say
@@ -20,24 +18,11 @@ const ALLOWED = [
 	"packages/db/src/migrate-cli.ts", // owner connection string and app role password
 ];
 
-function* sourceFiles(dir: string): Generator<string> {
-	for (const entry of readdirSync(dir, { withFileTypes: true })) {
-		if (entry.name === "node_modules" || entry.name === "dist") continue;
-		const path = join(dir, entry.name);
-		if (entry.isDirectory()) yield* sourceFiles(path);
-		else if (/\.ts$/.test(entry.name) && !/\.test\.ts$/.test(entry.name)) yield path;
-	}
-}
-
 it("reveal is called only from the listed files", () => {
 	const users: string[] = [];
-	for (const group of ["apps", "packages"]) {
-		for (const pkg of readdirSync(join(root, group))) {
-			if (group === "packages" && pkg === "secrets") continue;
-			for (const file of sourceFiles(join(root, group, pkg))) {
-				if (/\breveal\(/.test(readFileSync(file, "utf8"))) users.push(relative(root, file));
-			}
-		}
+	const isSource = (name: string) => name.endsWith(".ts") && !name.endsWith(".test.ts");
+	for (const file of filesOutsideSecrets(isSource)) {
+		if (/\breveal\(/.test(readFileSync(file, "utf8"))) users.push(relative(repoRoot, file));
 	}
 	expect(users.map((p) => p.replaceAll("\\", "/")).sort()).toEqual([...ALLOWED].sort());
 });

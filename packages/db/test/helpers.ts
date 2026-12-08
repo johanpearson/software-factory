@@ -5,7 +5,8 @@ import { APP_ROLE, enableAppRoleLogin } from "../src/migrate.ts";
 
 export const ownerUrl = () => inject("ownerUrl");
 
-export async function connect(url: string): Promise<pg.Client> {
+/** Connects as the owner role unless given another URL. */
+export async function connect(url: string = ownerUrl()): Promise<pg.Client> {
 	const client = new pg.Client({ connectionString: url });
 	await client.connect();
 	return client;
@@ -19,13 +20,4 @@ export async function appRoleUrl(): Promise<string> {
 	url.username = APP_ROLE;
 	url.password = password;
 	return url.toString();
-}
-
-export async function pgErrorCode(promise: Promise<unknown>): Promise<string | undefined> {
-	try {
-		await promise;
-	} catch (error) {
-		return (error as { code?: string }).code;
-	}
-	throw new Error("expected the statement to fail");
 }

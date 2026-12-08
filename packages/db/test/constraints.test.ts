@@ -1,6 +1,7 @@
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { connect, ownerUrl, pgErrorCode } from "./helpers.ts";
+import { connect, ownerUrl } from "./helpers.ts";
+import { pgErrorCode } from "./pg-error-code.ts";
 
 const CHECK_VIOLATION = "23514";
 const UNIQUE_VIOLATION = "23505";
@@ -96,26 +97,21 @@ describe("job lease constraints", () => {
 	});
 });
 
+const expectCheckViolation = async (statement: string) =>
+	expect(await pgErrorCode(db.query(statement))).toBe(CHECK_VIOLATION);
+
 describe("usage record constraints", () => {
 	it("rejects a billed cost on a subscription session", async () => {
-		expect(
-			await pgErrorCode(
-				db.query(
-					"insert into usage_record (billing_type, provider, runtime_profile, success, billed_cost) values ('subscription', 'anthropic', 'claude-code/subscription', true, 1.5)",
-				),
-			),
-		).toBe(CHECK_VIOLATION);
+		await expectCheckViolation(
+			"insert into usage_record (billing_type, provider, runtime_profile, success, billed_cost) values ('subscription', 'anthropic', 'claude-code/subscription', true, 1.5)",
+		);
 	});
 });
 
 describe("artefact constraints", () => {
 	it("requires a full commit SHA", async () => {
-		expect(
-			await pgErrorCode(
-				db.query(
-					"insert into artefact (type, repo, path, commit_sha, content_hash) values ('prd', 'o/r', 'docs/prd.md', 'abc123', 'sha256:x')",
-				),
-			),
-		).toBe(CHECK_VIOLATION);
+		await expectCheckViolation(
+			"insert into artefact (type, repo, path, commit_sha, content_hash) values ('prd', 'o/r', 'docs/prd.md', 'abc123', 'sha256:x')",
+		);
 	});
 });

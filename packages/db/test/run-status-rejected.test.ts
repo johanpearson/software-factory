@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { connect, ownerUrl, pgErrorCode } from "./helpers.ts";
+import { connect, ownerUrl } from "./helpers.ts";
+import { pgErrorCode } from "./pg-error-code.ts";
 
 let db: pg.Client;
 let definitionId: string;
