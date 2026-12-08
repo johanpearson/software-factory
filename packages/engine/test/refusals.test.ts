@@ -42,7 +42,10 @@ describe("things that do not exist", () => {
 	it.each([
 		["a definition", () => engine.startRun({ definitionKey: "no.such.definition" }, operator)],
 		["a step run", () => engine.completeStep(MISSING, { outcome: "done" }, operator)],
-		["an approval", () => engine.decideApproval(MISSING, { decision: "approved" }, operator)],
+		[
+			"an approval",
+			() => engine.decideApproval(MISSING, { decision: "approved", reason: "ok" }, operator),
+		],
 		["an artefact", () => engine.getArtefact(MISSING)],
 	])("%s is reported as not found", async (_name, call) => {
 		await expect(call()).rejects.toBeInstanceOf(NotFoundError);
