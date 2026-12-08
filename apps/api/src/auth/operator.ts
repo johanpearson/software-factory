@@ -28,8 +28,6 @@ interface OperatorContext extends SessionStorage {
 	throttle: LoginThrottle;
 }
 
-type Login = ReturnType<typeof LoginRequest.parse>;
-
 const view = (session: ActiveSession): SessionView => ({
 	actor: { type: "operator", id: ACTORS.operator.id },
 	csrfToken: session.csrfToken,
