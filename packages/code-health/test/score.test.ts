@@ -15,6 +15,7 @@ const clean: FunctionMetrics = {
 	maxNesting: 0,
 	bumps: 0,
 	conditions: [],
+	callers: 0,
 };
 
 function file(fn: Partial<FunctionMetrics> = {}, rest: Partial<FileMetrics> = {}): FileMetrics {
@@ -22,6 +23,8 @@ function file(fn: Partial<FunctionMetrics> = {}, rest: Partial<FileMetrics> = {}
 		lines: 20,
 		functions: [{ ...clean, ...fn }],
 		namedFunctions: 1,
+		cohesion: 1,
+		duplicates: [],
 		assertionBlocks: [],
 		...rest,
 	};
@@ -98,6 +101,46 @@ describe("scoreFile", () => {
 		const metrics = file({}, { assertionBlocks: [{ line: 5, length: LIMITS.assertionBlock + 1 }] });
 		expect(rules(metrics, false)).toEqual([]);
 		expect(rules(metrics, true)).toEqual(["large-assertion-block"]);
+	});
+
+	it("flags a brain method only when it is long, complex, nested and used by others", () => {
+		const brain: Partial<FunctionMetrics> = {
+			lines: LIMITS.functionLines + 1,
+			cognitive: LIMITS.cognitive + 1,
+			maxNesting: LIMITS.nesting,
+			callers: LIMITS.brainCallers,
+		};
+		expect(rules(file(brain))).toContain("brain-method");
+		expect(rules(file({ ...brain, callers: LIMITS.brainCallers - 1 }))).not.toContain(
+			"brain-method",
+		);
+		const large = { lines: LIMITS.fileLines + 1, namedFunctions: LIMITS.brainClassFunctions + 1 };
+		expect(rules(file(brain, large))).toContain("brain-class");
+		expect(rules(file({ ...brain, callers: 0 }, large))).not.toContain("brain-class");
+	});
+
+	it("flags a module whose functions form more than one group", () => {
+		expect(rules(file({}, { cohesion: 1 }))).toEqual([]);
+		expect(rules(file({}, { cohesion: 3 }))).toEqual(["low-cohesion"]);
+	});
+
+	it("flags duplicated functions from a minimum size", () => {
+		const copy = { name: "b", line: 7, lines: 4, original: { name: "a", line: 2 } };
+		const small = { ...copy, nodes: LIMITS.duplicateNodes - 1 };
+		expect(rules(file({}, { duplicates: [small] }))).toEqual([]);
+		const big = { ...copy, nodes: LIMITS.duplicateNodes };
+		expect(scoreFile(file({}, { duplicates: [big] }), { test: false }).findings).toMatchObject([
+			{ rule: "duplicated-code", line: 7 },
+		]);
+	});
+
+	it("flags repeated assertion blocks in tests from a minimum length", () => {
+		const block = (length: number) => ({ line: 9, length, copyOf: 4 });
+		const short = file({}, { assertionBlocks: [block(LIMITS.duplicateAssertions - 1)] });
+		expect(rules(short, true)).toEqual([]);
+		const long = file({}, { assertionBlocks: [block(LIMITS.duplicateAssertions)] });
+		expect(rules(long, false)).toEqual([]);
+		expect(rules(long, true)).toEqual(["duplicated-assertion-block"]);
 	});
 
 	it("never scores below 1, and a worse file always scores lower", () => {

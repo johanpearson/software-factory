@@ -36,7 +36,25 @@ export const LIMITS = {
 	fileLines: 400,
 	namedFunctions: 30,
 	assertionBlock: 6,
+	brainCallers: 2,
+	brainClassFunctions: 15,
+	cohesionGroups: 1,
+	duplicateNodes: 20,
+	duplicateAssertions: 3,
 } as const;
+
+/**
+ * Long, complex and deeply nested, and used by other functions in the file: the function the
+ * module's behaviour hangs on, so every change goes through it.
+ */
+export function isBrainMethod(fn: FunctionMetrics): boolean {
+	return (
+		fn.lines > LIMITS.functionLines &&
+		fn.cognitive > LIMITS.cognitive &&
+		fn.maxNesting >= LIMITS.nesting &&
+		fn.callers >= LIMITS.brainCallers
+	);
+}
 
 /** What a rule reports; the caller adds the rule name and, by default, the line. */
 type Hit = { penalty: number; message: string } | undefined;
@@ -78,6 +96,13 @@ const FUNCTION_RULES: Record<string, (fn: FunctionMetrics) => Hit> = {
 					message: `${fn.params} parameters (limit ${LIMITS.params})`,
 				}
 			: undefined,
+	"brain-method": (fn) =>
+		isBrainMethod(fn)
+			? {
+					penalty: 1,
+					message: `brain method: ${fn.lines} lines, cognitive complexity ${fn.cognitive}, nested ${fn.maxNesting} deep, used by ${fn.callers} other functions`,
+				}
+			: undefined,
 	"bumpy-road": (fn) =>
 		fn.bumps > LIMITS.bumps
 			? {
@@ -100,6 +125,22 @@ const FILE_RULES: Record<string, (metrics: FileMetrics) => Hit> = {
 			? {
 					penalty: 0.5 + 0.01 * (m.namedFunctions - LIMITS.namedFunctions),
 					message: `${m.namedFunctions} named functions (limit ${LIMITS.namedFunctions})`,
+				}
+			: undefined,
+	"brain-class": (m) =>
+		m.lines > LIMITS.fileLines &&
+		m.namedFunctions > LIMITS.brainClassFunctions &&
+		m.functions.some(isBrainMethod)
+			? {
+					penalty: 1,
+					message: `brain class: ${m.lines} lines and ${m.namedFunctions} named functions around a brain method`,
+				}
+			: undefined,
+	"low-cohesion": (m) =>
+		m.cohesion > LIMITS.cohesionGroups
+			? {
+					penalty: 0.2 * (m.cohesion - LIMITS.cohesionGroups),
+					message: `${m.cohesion} unrelated groups of functions (LCOM4; limit ${LIMITS.cohesionGroups})`,
 				}
 			: undefined,
 	// Across the file, not per function: one function taking two ids is normal; a module whose
@@ -153,6 +194,7 @@ export function scoreFile(metrics: FileMetrics, options: { test: boolean }): Fil
 	const findings = [
 		...metrics.functions.flatMap(functionFindings),
 		...collect(FILE_RULES, metrics, { line: 1, prefix: "" }),
+		...duplicateFindings(metrics),
 		...(options.test ? testFindings(metrics) : []),
 	].sort((a, b) => a.line - b.line || a.rule.localeCompare(b.rule));
 	const total = findings.reduce((sum, f) => sum + f.penalty, 0);
@@ -184,8 +226,19 @@ function functionFindings(fn: FunctionMetrics): Finding[] {
 	return [...collect(FUNCTION_RULES, fn, { line: fn.line, prefix: `${fn.name}: ` }), ...conditions];
 }
 
+function duplicateFindings(metrics: FileMetrics): Finding[] {
+	return metrics.duplicates
+		.filter((copy) => copy.nodes >= LIMITS.duplicateNodes)
+		.map((copy) => ({
+			rule: "duplicated-code",
+			line: copy.line,
+			penalty: 0.4,
+			message: `${copy.name} repeats ${copy.original.name} (line ${copy.original.line}) with only names or values changed`,
+		}));
+}
+
 function testFindings(metrics: FileMetrics): Finding[] {
-	return metrics.assertionBlocks
+	const large = metrics.assertionBlocks
 		.filter((block) => block.length > LIMITS.assertionBlock)
 		.map((block) => ({
 			rule: "large-assertion-block",
@@ -193,4 +246,17 @@ function testFindings(metrics: FileMetrics): Finding[] {
 			penalty: 0.2,
 			message: `${block.length} consecutive assertions (limit ${LIMITS.assertionBlock})`,
 		}));
+	const repeated = metrics.assertionBlocks.flatMap(({ line, length, copyOf }) =>
+		copyOf !== undefined && length >= LIMITS.duplicateAssertions
+			? [
+					{
+						rule: "duplicated-assertion-block",
+						line,
+						penalty: 0.2,
+						message: `${length} assertions that repeat the block at line ${copyOf} with only values changed`,
+					},
+				]
+			: [],
+	);
+	return [...large, ...repeated];
 }
