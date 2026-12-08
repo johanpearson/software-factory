@@ -102,6 +102,26 @@ describe("scoreFile", () => {
 		expect(rules(file({ typedParams: 3, primitiveParams: 3 }))).toEqual([]);
 	});
 
+	it("flags a file whose many functions are each moderately complex, but not either alone", () => {
+		const branchy = (shape: { each: number; count: number }): Partial<FileMetrics> => ({
+			functions: Array.from({ length: shape.count }, () => ({
+				...clean,
+				cyclomatic: shape.each,
+				cyclomaticTotal: shape.each,
+			})),
+		});
+		// 7 functions of 5: 28 branches, mean 5.
+		expect(rules(file({}, branchy({ each: 5, count: 7 })))).toEqual(["overall-complexity"]);
+		// 25 branches exactly is at the limit.
+		expect(rules(file({}, branchy({ each: 6, count: 5 })))).toEqual([]);
+		// Many branches, but a mean of 2: simple functions in a big file.
+		expect(rules(file({}, branchy({ each: 2, count: 30 })))).toEqual([]);
+		// A closure inside a named function is not counted twice.
+		const closures = Array.from({ length: 7 }, () => ({ ...clean, cyclomaticTotal: 5 }));
+		const nested = closures.map((fn) => ({ ...fn, insideNamed: true }));
+		expect(rules(file({}, { functions: nested }))).toEqual([]);
+	});
+
 	it("flags large files and files with many functions", () => {
 		expect(
 			rules(file({}, { lines: LIMITS.fileLines + 1, namedFunctions: LIMITS.namedFunctions + 1 })),
