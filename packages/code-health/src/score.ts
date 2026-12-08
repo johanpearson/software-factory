@@ -22,13 +22,15 @@ const SATURATION = 12;
 
 export const LIMITS = {
 	cognitive: 15,
-	cyclomatic: 10,
+	cyclomatic: 8,
 	functionLines: 50,
 	functionLinesHeavy: 80,
+	/** A named function with its nested functions included, as CodeScene measures it. */
+	functionSpan: 70,
 	nesting: 3,
 	params: 4,
 	bumps: 1,
-	conditionOperators: 3,
+	conditionOperators: 2,
 	stringParamsMin: 6,
 	stringShare: 0.5,
 	primitiveParamsMin: 4,
@@ -42,6 +44,13 @@ export const LIMITS = {
 	duplicateNodes: 20,
 	duplicateAssertions: 3,
 } as const;
+
+/** A large file with many functions, built around at least one brain method. */
+function isBrainClass(metrics: FileMetrics): boolean {
+	const large =
+		metrics.lines > LIMITS.fileLines && metrics.namedFunctions > LIMITS.brainClassFunctions;
+	return large && metrics.functions.some(isBrainMethod);
+}
 
 /**
  * Long, complex and deeply nested, and used by other functions in the file: the function the
@@ -75,12 +84,22 @@ const FUNCTION_RULES: Record<string, (fn: FunctionMetrics) => Hit> = {
 				}
 			: undefined,
 	"large-method": (fn) => {
-		if (fn.lines <= LIMITS.functionLines) return undefined;
-		const heavy = fn.lines > LIMITS.functionLinesHeavy;
-		return {
-			penalty: heavy ? 0.8 + 0.01 * (fn.lines - LIMITS.functionLinesHeavy) : 0.3,
-			message: `${fn.lines} lines (limit ${LIMITS.functionLines}, heavier over ${LIMITS.functionLinesHeavy})`,
-		};
+		if (fn.lines > LIMITS.functionLines) {
+			const heavy = fn.lines > LIMITS.functionLinesHeavy;
+			return {
+				penalty: heavy ? 0.8 + 0.01 * (fn.lines - LIMITS.functionLinesHeavy) : 0.3,
+				message: `${fn.lines} lines (limit ${LIMITS.functionLines}, heavier over ${LIMITS.functionLinesHeavy})`,
+			};
+		}
+		// A factory made of small closures is still one long function to read. Callbacks such as
+		// describe(...) are left out: their nested functions are the tests.
+		if (fn.named && fn.span > LIMITS.functionSpan) {
+			return {
+				penalty: 0.3,
+				message: `${fn.span} lines with its nested functions (limit ${LIMITS.functionSpan})`,
+			};
+		}
+		return undefined;
 	},
 	"deep-nesting": (fn) =>
 		fn.maxNesting > LIMITS.nesting
@@ -128,9 +147,7 @@ const FILE_RULES: Record<string, (metrics: FileMetrics) => Hit> = {
 				}
 			: undefined,
 	"brain-class": (m) =>
-		m.lines > LIMITS.fileLines &&
-		m.namedFunctions > LIMITS.brainClassFunctions &&
-		m.functions.some(isBrainMethod)
+		isBrainClass(m)
 			? {
 					penalty: 1,
 					message: `brain class: ${m.lines} lines and ${m.namedFunctions} named functions around a brain method`,

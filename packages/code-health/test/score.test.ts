@@ -6,6 +6,8 @@ const clean: FunctionMetrics = {
 	name: "f",
 	line: 3,
 	lines: 10,
+	span: 10,
+	named: true,
 	params: 1,
 	stringParams: 0,
 	typedParams: 1,
@@ -54,6 +56,13 @@ describe("scoreFile", () => {
 		}
 	});
 
+	it("flags a named function that is long only with its nested functions, not a callback", () => {
+		const factory = { lines: 10, span: LIMITS.functionSpan + 1 };
+		expect(rules(file(factory))).toEqual(["large-method"]);
+		expect(rules(file({ ...factory, span: LIMITS.functionSpan }))).toEqual([]);
+		expect(rules(file({ ...factory, named: false }))).toEqual([]);
+	});
+
 	it("weighs a function over the heavy line limit more", () => {
 		const long = scoreFile(file({ lines: LIMITS.functionLines + 1 }), { test: false });
 		const veryLong = scoreFile(file({ lines: LIMITS.functionLinesHeavy + 1 }), { test: false });
@@ -65,7 +74,7 @@ describe("scoreFile", () => {
 			file({
 				conditions: [
 					{ line: 9, operators: LIMITS.conditionOperators },
-					{ line: 4, operators: 2 },
+					{ line: 4, operators: LIMITS.conditionOperators - 1 },
 				],
 			}),
 			{ test: false },

@@ -51,8 +51,9 @@ export function opensNesting(node: Node): boolean {
 	);
 }
 
-/** Keys whose subtrees are types, not code: a type annotation reads no variable. */
-const TYPE_KEYS = new Set([
+/** Keys whose subtrees read no variable: types, and the back-link to the parent. */
+const NOT_CODE_KEYS = new Set([
+	"parent",
 	"typeAnnotation",
 	"returnType",
 	"typeParameters",
@@ -68,11 +69,12 @@ const KEYED_TYPES = new Set(["Property", "MethodDefinition", "PropertyDefinition
  */
 export function referencedNames(root: Node, scope: { nested: boolean }): Set<string> {
 	const names = new Set<string>();
+	const isBoundary = scope.nested ? () => false : (node: Node) => node !== root && isFunction(node);
 	const visit = (node: Node): void => {
-		if (node !== root && !scope.nested && isFunction(node)) return;
+		if (isBoundary(node)) return;
 		if (node.type === "Identifier") names.add(node.name as string);
 		for (const [key, value] of Object.entries(node)) {
-			if (key === "parent" || TYPE_KEYS.has(key) || namesAProperty(node, key)) continue;
+			if (NOT_CODE_KEYS.has(key) || namesAProperty(node, key)) continue;
 			for (const child of nodesIn(value)) visit(child);
 		}
 	};

@@ -36,11 +36,12 @@ const NAMES = new Set(["Identifier", "PrivateIdentifier"]);
 function fingerprint(roots: Node[], { blank }: Pick<Shape<unknown>, "blank">) {
 	const parts: string[] = [];
 	let nodes = 0;
+	const keepsName = (isProperty: boolean) => isProperty || blank === "literals";
 	const visit = (current: Node, isProperty: boolean): void => {
 		nodes++;
 		parts.push(current.type);
 		if (typeof current.operator === "string") parts.push(current.operator);
-		if (NAMES.has(current.type) && (isProperty || blank === "literals")) {
+		if (NAMES.has(current.type) && keepsName(isProperty)) {
 			parts.push(current.name as string);
 		}
 		parts.push("(");

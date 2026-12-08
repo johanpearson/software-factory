@@ -49,18 +49,28 @@ export function cohesion(program: Node): number {
 
 function membersOf(statement: Node): Member[] {
 	if (NO_CODE.has(statement.type)) return [];
-	const declaration = statement.declaration as Node | null | undefined;
-	if (statement.type === "ExportNamedDeclaration") return declaration ? membersOf(declaration) : [];
-	if (statement.type === "ExportDefaultDeclaration" && declaration && idOf(declaration)) {
-		return membersOf(declaration);
-	}
+	const unwrapped = unexport(statement);
+	if (unwrapped !== statement) return unwrapped ? membersOf(unwrapped) : [];
 	if (statement.type === "VariableDeclaration") {
 		return (statement.declarations as Node[]).map(variableMember);
 	}
+	return [declaredMember(statement)];
+}
+
+/** The declaration an export wraps, or the statement itself. Undefined for `export { a }`. */
+function unexport(statement: Node): Node | undefined {
+	const declaration = (statement.declaration as Node | null | undefined) ?? undefined;
+	if (statement.type === "ExportNamedDeclaration") return declaration;
+	if (statement.type !== "ExportDefaultDeclaration") return statement;
+	// `export default function () {}` binds no name, so it runs as top-level code.
+	return declaration && idOf(declaration) ? declaration : statement;
+}
+
+/** A named function, class or enum; anything else is top-level code. */
+function declaredMember(statement: Node): Member {
 	const id = idOf(statement);
-	if (id)
-		return [{ names: [id], code: [statement], counted: statement.type !== "TSEnumDeclaration" }];
-	return [{ names: [MODULE_BODY], code: [statement], counted: true }];
+	if (!id) return { names: [MODULE_BODY], code: [statement], counted: true };
+	return { names: [id], code: [statement], counted: statement.type !== "TSEnumDeclaration" };
 }
 
 function idOf(declaration: Node): string | undefined {

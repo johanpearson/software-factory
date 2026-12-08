@@ -28,6 +28,10 @@ export interface FunctionMetrics {
 	line: number;
 	/** Lines the function spans, minus lines of functions nested inside it. */
 	lines: number;
+	/** Lines the function spans, nested functions included. */
+	span: number;
+	/** Declared, a method or bound to a name; false for a callback. */
+	named: boolean;
 	params: number;
 	stringParams: number;
 	/** Parameters with a written type annotation. */
@@ -128,7 +132,7 @@ function findFunctions(program: Node, lineOf: (offset: number) => number): Found
 				node,
 				ownName: name.named ? name.text : undefined,
 				uses: referencedNames(node.body as Node, { nested: false }),
-				metrics: measureFunction(node, inside, lineOf),
+				metrics: { ...measureFunction(node, inside, lineOf), named: name.named },
 			});
 		}
 		for (const child of children(node)) visit(child, node, inside);
@@ -201,7 +205,7 @@ function measureFunction(
 	fn: Node,
 	name: string,
 	lineOf: (offset: number) => number,
-): Omit<FunctionMetrics, "callers"> {
+): Omit<FunctionMetrics, "callers" | "named"> {
 	const params = (fn.params as Node[]).map(unwrapParam);
 	const body = fn.body as Node;
 	let nestedLines = 0;
@@ -229,6 +233,7 @@ function measureFunction(
 		name,
 		line: lineOf(fn.start),
 		lines: span - nestedLines,
+		span,
 		params: params.length,
 		stringParams: params.filter(isStringTyped).length,
 		typedParams: params.filter((p) => annotatedType(p) !== undefined).length,
