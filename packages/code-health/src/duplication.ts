@@ -186,8 +186,17 @@ function statementLists(program: Node): Node[][] {
 
 const BLOCK_TYPES = new Set(["Program", "BlockStatement", "StaticBlock"]);
 
+/**
+ * `import` and `export ... from` only name modules. A list of them has no logic to copy, but it
+ * matched itself shifted by a few lines, so a file was penalised for how many modules it used.
+ */
+const isModuleLink = (node: Node): boolean =>
+	node.type === "ImportDeclaration" ||
+	node.type === "ExportAllDeclaration" ||
+	(node.type === "ExportNamedDeclaration" && node.source != null);
+
 function statementsOf(node: Node): Node[] {
-	if (BLOCK_TYPES.has(node.type)) return nodesIn(node.body);
+	if (BLOCK_TYPES.has(node.type)) return nodesIn(node.body).filter((n) => !isModuleLink(n));
 	if (node.type === "SwitchCase") return nodesIn(node.consequent);
 	if (node.type === "ArrowFunctionExpression" && node.expression === true)
 		return nodesIn(node.body);
