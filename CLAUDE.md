@@ -30,7 +30,7 @@ A personal, supervised AI software factory. One operator; agents do the work; hu
 - Validate all external input with Zod at the boundary (HTTP, worker events, YAML config, agent outputs).
 - Tests: Vitest; DB tests use Testcontainers Postgres (no mocks of the DB layer); one Playwright smoke test per critical UI flow.
 - Small PRs, each with tests and a short rationale. Update docs and ADRs in the same change when behaviour or decisions change.
-- Code health (ADR 0011): source files score at least 9.5 and test files at least 8 on `pnpm health`, and a file in `quality/code-health.json` may not get worse. After improving one, run `pnpm health --update` in the same change.
+- Code health (ADR 0011): new files score 10 on `pnpm health`, and a change may not lower any file's score compared with `main`. Use domain types (branded ids, parameter objects) rather than bare `string`/`number` parameters, which the primitive-obsession rule counts.
 - Write plainly in docs and comments. Comment *why*, not *what*.
 
 ## Skills (pstack subset)
@@ -68,7 +68,7 @@ Every change goes on a branch and through a PR with auto-merge (`gh pr merge --a
 |---|---|
 | `pnpm install` | Install workspace dependencies (build scripts are blocked by default; approve explicitly) |
 | `pnpm check` | Lint (Biome) + code health + typecheck (tsc) + tests (Vitest). CI runs these, then builds the web app and runs `pnpm e2e` |
-| `pnpm health` | Score every source file and check the code-health ratchet ([ADR 0011](docs/decisions/0011-code-health-gate.md)). `--update` records improvements |
+| `pnpm health` | Check that no changed file's code health dropped compared with `origin/main`, and new files score 10 ([ADR 0011](docs/decisions/0011-code-health-gate.md)). `--list` shows every file below 10 |
 | `pnpm e2e` | Playwright smoke test of the dashboard (starts its own Postgres via Docker; first run: `pnpm --filter @factory/web exec playwright install chromium`; set `E2E_API_PORT` and `E2E_WEB_PORT` to run beside a dev stack) |
 | `pnpm format` | Apply Biome formatting and safe fixes (Markdown is excluded so ADRs aren't rewritten) |
 | `pnpm bootstrap` | First-time local setup: install, `.env`, Postgres, migrations, operator login. Safe to re-run |

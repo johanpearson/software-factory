@@ -8,6 +8,8 @@ const clean: FunctionMetrics = {
 	lines: 10,
 	params: 1,
 	stringParams: 0,
+	typedParams: 1,
+	primitiveParams: 0,
 	cognitive: 1,
 	cyclomatic: 1,
 	maxNesting: 0,
@@ -72,6 +74,18 @@ describe("scoreFile", () => {
 		expect(rules(file({ params: 2, stringParams: 2 }))).toEqual([]);
 		const many = { ...clean, params: 3, stringParams: 2 };
 		expect(rules({ ...file(), functions: [many, many, many] })).toEqual(["string-heavy-arguments"]);
+	});
+
+	it("flags a file where too many typed parameters are bare primitives", () => {
+		const typed = (primitiveParams: number) => ({ ...clean, typedParams: 2, primitiveParams });
+		expect(rules({ ...file(), functions: [typed(1), typed(1), typed(1), typed(1)] })).toEqual([
+			"primitive-obsession",
+		]);
+		// Four of ten is the 40% limit itself, which passes.
+		const tenParams = [typed(1), typed(1), typed(1), typed(1), typed(0)];
+		expect(rules({ ...file(), functions: tenParams })).toEqual([]);
+		// Below the minimum count, any share passes: one function taking three ids is fine.
+		expect(rules(file({ typedParams: 3, primitiveParams: 3 }))).toEqual([]);
 	});
 
 	it("flags large files and files with many functions", () => {

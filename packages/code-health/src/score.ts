@@ -1,8 +1,8 @@
 // Scores a file's metrics from 10 down to 1. Each rule that fires adds a weighted penalty, and
 // the score is 1 + 9·e^(−total/12): a small total comes off almost one for one, and a large one
 // approaches 1 without going below it, so a very bad file still shows progress as it improves.
-// The weights are our own, calibrated against CodeScene readings (ADR 0011); they do not
-// reproduce CodeScene's model.
+// Only a file with no findings scores 10, which is the threshold (ADR 0011); the weights decide
+// which file to fix first, not whether it passes.
 import type { FileMetrics, FunctionMetrics } from "./analyse.ts";
 
 export interface Finding {
@@ -17,7 +17,7 @@ export interface FileScore {
 	findings: Finding[];
 }
 
-/** Larger means penalties bite closer to one for one for longer before the curve flattens. */
+/** Larger means penalties come off closer to one for one before the curve flattens. */
 const SATURATION = 12;
 
 export const LIMITS = {
@@ -31,10 +31,118 @@ export const LIMITS = {
 	conditionOperators: 3,
 	stringParamsMin: 6,
 	stringShare: 0.5,
+	primitiveParamsMin: 4,
+	primitiveShare: 0.4,
 	fileLines: 400,
 	namedFunctions: 30,
 	assertionBlock: 6,
 } as const;
+
+/** What a rule reports; the caller adds the rule name and, by default, the line. */
+type Hit = { penalty: number; message: string } | undefined;
+
+const FUNCTION_RULES: Record<string, (fn: FunctionMetrics) => Hit> = {
+	"complex-method": (fn) =>
+		fn.cognitive > LIMITS.cognitive
+			? {
+					penalty: 0.5 + 0.05 * (fn.cognitive - LIMITS.cognitive),
+					message: `cognitive complexity ${fn.cognitive} (limit ${LIMITS.cognitive})`,
+				}
+			: undefined,
+	"cyclomatic-complexity": (fn) =>
+		fn.cyclomatic > LIMITS.cyclomatic
+			? {
+					penalty: 0.3 + 0.03 * (fn.cyclomatic - LIMITS.cyclomatic),
+					message: `cyclomatic complexity ${fn.cyclomatic} (limit ${LIMITS.cyclomatic})`,
+				}
+			: undefined,
+	"large-method": (fn) => {
+		if (fn.lines <= LIMITS.functionLines) return undefined;
+		const heavy = fn.lines > LIMITS.functionLinesHeavy;
+		return {
+			penalty: heavy ? 0.8 + 0.01 * (fn.lines - LIMITS.functionLinesHeavy) : 0.3,
+			message: `${fn.lines} lines (limit ${LIMITS.functionLines}, heavier over ${LIMITS.functionLinesHeavy})`,
+		};
+	},
+	"deep-nesting": (fn) =>
+		fn.maxNesting > LIMITS.nesting
+			? {
+					penalty: 0.4 * (fn.maxNesting - LIMITS.nesting),
+					message: `nested ${fn.maxNesting} deep (limit ${LIMITS.nesting})`,
+				}
+			: undefined,
+	"excess-arguments": (fn) =>
+		fn.params > LIMITS.params
+			? {
+					penalty: 0.2 * (fn.params - LIMITS.params),
+					message: `${fn.params} parameters (limit ${LIMITS.params})`,
+				}
+			: undefined,
+	"bumpy-road": (fn) =>
+		fn.bumps > LIMITS.bumps
+			? {
+					penalty: 0.3 * (fn.bumps - LIMITS.bumps),
+					message: `${fn.bumps} separate blocks nested two or more deep`,
+				}
+			: undefined,
+};
+
+const FILE_RULES: Record<string, (metrics: FileMetrics) => Hit> = {
+	"large-file": (m) =>
+		m.lines > LIMITS.fileLines
+			? {
+					penalty: 0.5 + 0.001 * (m.lines - LIMITS.fileLines),
+					message: `${m.lines} lines (limit ${LIMITS.fileLines})`,
+				}
+			: undefined,
+	"many-functions": (m) =>
+		m.namedFunctions > LIMITS.namedFunctions
+			? {
+					penalty: 0.5 + 0.01 * (m.namedFunctions - LIMITS.namedFunctions),
+					message: `${m.namedFunctions} named functions (limit ${LIMITS.namedFunctions})`,
+				}
+			: undefined,
+	// Across the file, not per function: one function taking two ids is normal; a module whose
+	// interface is mostly strings is the smell.
+	"string-heavy-arguments": (m) =>
+		shareRule(
+			{ count: sum(m, "stringParams"), of: sum(m, "params") },
+			{
+				min: LIMITS.stringParamsMin,
+				share: LIMITS.stringShare,
+				what: "function parameters are strings",
+			},
+		),
+	// Counted against parameters with a written type, so inferred callback parameters do not
+	// dilute it.
+	"primitive-obsession": (m) =>
+		shareRule(
+			{ count: sum(m, "primitiveParams"), of: sum(m, "typedParams") },
+			{
+				min: LIMITS.primitiveParamsMin,
+				share: LIMITS.primitiveShare,
+				what: "typed parameters are bare string, number, boolean or bigint",
+			},
+		),
+};
+
+function sum(
+	metrics: FileMetrics,
+	key: "params" | "stringParams" | "typedParams" | "primitiveParams",
+) {
+	return metrics.functions.reduce((total, fn) => total + fn[key], 0);
+}
+
+function shareRule(
+	{ count, of }: { count: number; of: number },
+	limit: { min: number; share: number; what: string },
+): Hit {
+	if (count < limit.min || count / of <= limit.share) return undefined;
+	return {
+		penalty: 0.5,
+		message: `${count} of ${of} ${limit.what} (limit ${limit.share * 100}%)`,
+	};
+}
 
 /** Scores are compared at two decimals, so float noise never trips the ratchet. */
 export function round(score: number): number {
@@ -44,106 +152,36 @@ export function round(score: number): number {
 export function scoreFile(metrics: FileMetrics, options: { test: boolean }): FileScore {
 	const findings = [
 		...metrics.functions.flatMap(functionFindings),
-		...fileFindings(metrics),
+		...collect(FILE_RULES, metrics, { line: 1, prefix: "" }),
 		...(options.test ? testFindings(metrics) : []),
 	].sort((a, b) => a.line - b.line || a.rule.localeCompare(b.rule));
 	const total = findings.reduce((sum, f) => sum + f.penalty, 0);
 	return { score: round(1 + 9 * Math.exp(-total / SATURATION)), findings };
 }
 
-function functionFindings(fn: FunctionMetrics): Finding[] {
-	const out: Finding[] = [];
-	const at = (rule: string, penalty: number, message: string, line = fn.line) =>
-		out.push({ rule, line, penalty, message: `${fn.name}: ${message}` });
-
-	if (fn.cognitive > LIMITS.cognitive) {
-		at(
-			"complex-method",
-			0.5 + 0.05 * (fn.cognitive - LIMITS.cognitive),
-			`cognitive complexity ${fn.cognitive} (limit ${LIMITS.cognitive})`,
-		);
-	}
-	if (fn.cyclomatic > LIMITS.cyclomatic) {
-		at(
-			"cyclomatic-complexity",
-			0.3 + 0.03 * (fn.cyclomatic - LIMITS.cyclomatic),
-			`cyclomatic complexity ${fn.cyclomatic} (limit ${LIMITS.cyclomatic})`,
-		);
-	}
-	if (fn.lines > LIMITS.functionLinesHeavy) {
-		at(
-			"large-method",
-			0.8 + 0.01 * (fn.lines - LIMITS.functionLinesHeavy),
-			`${fn.lines} lines (limit ${LIMITS.functionLines}, heavier over ${LIMITS.functionLinesHeavy})`,
-		);
-	} else if (fn.lines > LIMITS.functionLines) {
-		at("large-method", 0.3, `${fn.lines} lines (limit ${LIMITS.functionLines})`);
-	}
-	if (fn.maxNesting > LIMITS.nesting) {
-		at(
-			"deep-nesting",
-			0.4 * (fn.maxNesting - LIMITS.nesting),
-			`nested ${fn.maxNesting} deep (limit ${LIMITS.nesting})`,
-		);
-	}
-	if (fn.params > LIMITS.params) {
-		at(
-			"excess-arguments",
-			0.2 * (fn.params - LIMITS.params),
-			`${fn.params} parameters (limit ${LIMITS.params})`,
-		);
-	}
-	if (fn.bumps > LIMITS.bumps) {
-		at(
-			"bumpy-road",
-			0.3 * (fn.bumps - LIMITS.bumps),
-			`${fn.bumps} separate blocks nested two or more deep`,
-		);
-	}
-	for (const condition of fn.conditions) {
-		if (condition.operators >= LIMITS.conditionOperators) {
-			at(
-				"complex-conditional",
-				0.2,
-				`condition with ${condition.operators} logical operators (limit ${LIMITS.conditionOperators - 1})`,
-				condition.line,
-			);
-		}
-	}
-	return out;
+function collect<T>(
+	rules: Record<string, (subject: T) => Hit>,
+	subject: T,
+	at: { line: number; prefix: string },
+): Finding[] {
+	return Object.entries(rules).flatMap(([rule, check]) => {
+		const hit = check(subject);
+		return hit
+			? [{ rule, line: at.line, penalty: hit.penalty, message: `${at.prefix}${hit.message}` }]
+			: [];
+	});
 }
 
-function fileFindings(metrics: FileMetrics): Finding[] {
-	const out: Finding[] = [];
-	if (metrics.lines > LIMITS.fileLines) {
-		out.push({
-			rule: "large-file",
-			line: 1,
-			penalty: 0.5 + 0.001 * (metrics.lines - LIMITS.fileLines),
-			message: `${metrics.lines} lines (limit ${LIMITS.fileLines})`,
-		});
-	}
-	if (metrics.namedFunctions > LIMITS.namedFunctions) {
-		out.push({
-			rule: "many-functions",
-			line: 1,
-			penalty: 0.5 + 0.01 * (metrics.namedFunctions - LIMITS.namedFunctions),
-			message: `${metrics.namedFunctions} named functions (limit ${LIMITS.namedFunctions})`,
-		});
-	}
-	// Across the file, not per function: one function taking two ids is normal; a module whose
-	// interface is mostly strings is the smell.
-	const params = metrics.functions.reduce((sum, fn) => sum + fn.params, 0);
-	const strings = metrics.functions.reduce((sum, fn) => sum + fn.stringParams, 0);
-	if (strings >= LIMITS.stringParamsMin && strings / params > LIMITS.stringShare) {
-		out.push({
-			rule: "string-heavy-arguments",
-			line: 1,
-			penalty: 0.5,
-			message: `${strings} of ${params} function parameters are strings (limit ${LIMITS.stringShare * 100}%)`,
-		});
-	}
-	return out;
+function functionFindings(fn: FunctionMetrics): Finding[] {
+	const conditions = fn.conditions
+		.filter((c) => c.operators >= LIMITS.conditionOperators)
+		.map((c) => ({
+			rule: "complex-conditional",
+			line: c.line,
+			penalty: 0.2,
+			message: `${fn.name}: condition with ${c.operators} logical operators (limit ${LIMITS.conditionOperators - 1})`,
+		}));
+	return [...collect(FUNCTION_RULES, fn, { line: fn.line, prefix: `${fn.name}: ` }), ...conditions];
 }
 
 function testFindings(metrics: FileMetrics): Finding[] {

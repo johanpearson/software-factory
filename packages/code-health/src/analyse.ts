@@ -1,20 +1,15 @@
 // Turns one source file into the measurements the rules score. Pure: source text in, metrics out.
-// The walker treats the oxc AST as loose ESTree nodes; only `type`, offsets and the child keys
-// named below are relied on.
 import { parseSync } from "oxc-parser";
+import { children, isElseIf, isFunction, LOOP_TYPES, type Node, opensNesting } from "./ast.ts";
+import {
+	branchCondition,
+	type ConditionInfo,
+	cognitiveComplexity,
+	countBumps,
+} from "./complexity.ts";
 
-export interface Node {
-	type: string;
-	start: number;
-	end: number;
-	[key: string]: unknown;
-}
-
-export interface ConditionInfo {
-	line: number;
-	/** `&&`, `||` and `??` operators in one branch condition. */
-	operators: number;
-}
+export type { Node } from "./ast.ts";
+export type { ConditionInfo } from "./complexity.ts";
 
 export interface FunctionMetrics {
 	name: string;
@@ -23,6 +18,10 @@ export interface FunctionMetrics {
 	lines: number;
 	params: number;
 	stringParams: number;
+	/** Parameters with a written type annotation. */
+	typedParams: number;
+	/** Parameters typed as a bare `string`, `number`, `boolean` or `bigint`. */
+	primitiveParams: number;
 	cognitive: number;
 	cyclomatic: number;
 	/** Deepest nesting of control structures; `else if` does not add a level. */
@@ -48,40 +47,6 @@ export interface FileMetrics {
 
 export class ParseError extends Error {
 	override name = "ParseError";
-}
-
-const FUNCTION_TYPES = new Set([
-	"FunctionDeclaration",
-	"FunctionExpression",
-	"ArrowFunctionExpression",
-]);
-const LOOP_TYPES = new Set([
-	"ForStatement",
-	"ForInStatement",
-	"ForOfStatement",
-	"WhileStatement",
-	"DoWhileStatement",
-]);
-const LOGICAL_OPERATORS = new Set(["&&", "||", "??"]);
-
-function isNode(value: unknown): value is Node {
-	return typeof value === "object" && value !== null && typeof (value as Node).type === "string";
-}
-
-function children(node: Node): Node[] {
-	return Object.entries(node).flatMap(([key, value]) => {
-		if (key === "parent") return [];
-		return (Array.isArray(value) ? value : [value]).filter(isNode);
-	});
-}
-
-/** `else if` continues its `if`'s nesting level instead of going one deeper. */
-function isElseIf(node: Node, child: Node): boolean {
-	return node.type === "IfStatement" && child === node.alternate && child.type === "IfStatement";
-}
-
-function isFunction(node: Node): boolean {
-	return FUNCTION_TYPES.has(node.type) && node.body != null;
 }
 
 export function analyse(filename: string, source: string): FileMetrics {
@@ -195,6 +160,8 @@ function measureFunction(
 		lines: span - nestedLines,
 		params: params.length,
 		stringParams: params.filter(isStringTyped).length,
+		typedParams: params.filter((p) => annotatedType(p) !== undefined).length,
+		primitiveParams: params.filter((p) => PRIMITIVE_TYPES.has(annotatedType(p) ?? "")).length,
 		cognitive: cognitiveComplexity(body),
 		cyclomatic,
 		maxNesting,
@@ -209,18 +176,21 @@ function unwrapParam(param: Node): Node {
 	return param;
 }
 
-function isStringTyped(param: Node): boolean {
+const PRIMITIVE_TYPES = new Set([
+	"TSStringKeyword",
+	"TSNumberKeyword",
+	"TSBooleanKeyword",
+	"TSBigIntKeyword",
+]);
+
+/** The node type of a parameter's written annotation, if it has one. */
+function annotatedType(param: Node): string | undefined {
 	const annotation = param.typeAnnotation as Node | null | undefined;
-	return (annotation?.typeAnnotation as Node | undefined)?.type === "TSStringKeyword";
+	return (annotation?.typeAnnotation as Node | undefined)?.type;
 }
 
-function opensNesting(node: Node): boolean {
-	return (
-		node.type === "IfStatement" ||
-		node.type === "SwitchStatement" ||
-		node.type === "CatchClause" ||
-		LOOP_TYPES.has(node.type)
-	);
+function isStringTyped(param: Node): boolean {
+	return annotatedType(param) === "TSStringKeyword";
 }
 
 function addsPath(node: Node): boolean {
@@ -229,116 +199,6 @@ function addsPath(node: Node): boolean {
 	if (node.type === "SwitchCase") return node.test != null;
 	if (node.type === "LogicalExpression") return true;
 	return false;
-}
-
-const BRANCH_TYPES = new Set([
-	"IfStatement",
-	"ConditionalExpression",
-	"WhileStatement",
-	"DoWhileStatement",
-	"ForStatement",
-]);
-
-function branchCondition(
-	node: Node,
-	lineOf: (offset: number) => number,
-): ConditionInfo | undefined {
-	const test = BRANCH_TYPES.has(node.type) ? (node.test as Node | null) : null;
-	if (!test) return undefined;
-	const operators = countLogical(test);
-	return operators > 0 ? { line: lineOf(test.start), operators } : undefined;
-}
-
-function countLogical(node: Node): number {
-	if (isFunction(node)) return 0;
-	let count =
-		node.type === "LogicalExpression" && LOGICAL_OPERATORS.has(node.operator as string) ? 1 : 0;
-	for (const child of children(node)) count += countLogical(child);
-	return count;
-}
-
-/**
- * Cognitive complexity after SonarSource's definition: +1 for each break in linear flow, plus
- * the current nesting for structures that nest. Nested functions are measured on their own.
- */
-export function cognitiveComplexity(body: Node): number {
-	let total = 0;
-	const walk = (node: Node, nesting: number): void => {
-		if (node !== body && isFunction(node)) return;
-		if (node.type === "IfStatement") {
-			total += 1 + nesting;
-			walkIf(node, nesting);
-		} else if (node.type === "LogicalExpression") {
-			total += logicalSequences(node);
-			for (const operand of logicalOperands(node)) walk(operand, nesting);
-		} else if (NESTING_STRUCTURES.has(node.type)) {
-			total += 1 + nesting;
-			for (const child of children(node)) walk(child, nesting + 1);
-		} else {
-			if (isLabelledJump(node)) total += 1;
-			for (const child of children(node)) walk(child, nesting);
-		}
-	};
-	const walkIf = (node: Node, nesting: number): void => {
-		walk(node.test as Node, nesting);
-		walk(node.consequent as Node, nesting + 1);
-		walkElse(node.alternate as Node | null, nesting);
-	};
-	const walkElse = (alternate: Node | null, nesting: number): void => {
-		if (!alternate) return;
-		total += 1;
-		if (alternate.type === "IfStatement") walkIf(alternate, nesting);
-		else walk(alternate, nesting + 1);
-	};
-	walk(body, 0);
-	return total;
-}
-
-const NESTING_STRUCTURES = new Set([
-	...LOOP_TYPES,
-	"ConditionalExpression",
-	"SwitchStatement",
-	"CatchClause",
-]);
-
-function isLabelledJump(node: Node): boolean {
-	return (
-		(node.type === "BreakStatement" || node.type === "ContinueStatement") && node.label != null
-	);
-}
-
-/** Operands of a chain of logical operators, in source order. */
-function logicalOperands(node: Node): Node[] {
-	if (node.type !== "LogicalExpression") return [node];
-	return [...logicalOperands(node.left as Node), ...logicalOperands(node.right as Node)];
-}
-
-/** One point per run of the same operator: `a && b && c || d` scores 2. */
-function logicalSequences(node: Node): number {
-	const operators: string[] = [];
-	const collect = (n: Node): void => {
-		if (n.type !== "LogicalExpression") return;
-		collect(n.left as Node);
-		operators.push(n.operator as string);
-		collect(n.right as Node);
-	};
-	collect(node);
-	return operators.filter((op, i) => op !== operators[i - 1]).length;
-}
-
-function countBumps(body: Node): number {
-	if (body.type !== "BlockStatement") return 0;
-	return (body.body as Node[]).filter((statement) => nestingDepth(statement, 0) >= 2).length;
-}
-
-function nestingDepth(node: Node, depth: number): number {
-	if (isFunction(node)) return depth;
-	const here = opensNesting(node) ? depth + 1 : depth;
-	let deepest = here;
-	for (const child of children(node)) {
-		deepest = Math.max(deepest, nestingDepth(child, isElseIf(node, child) ? depth : here));
-	}
-	return deepest;
 }
 
 function findAssertionBlocks(program: Node, lineOf: (offset: number) => number): AssertionBlock[] {

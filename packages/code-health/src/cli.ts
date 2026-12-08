@@ -1,88 +1,45 @@
-// `pnpm health`: scores the source and checks it against quality/code-health.json.
-//   pnpm health               check; exits 1 and lists each finding when a file fails
-//   pnpm health --update      raise improved scores, drop files that reached their threshold
-//   pnpm health --rebaseline  record every file below its threshold (new rules only; see ADR 0011)
-import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+// `pnpm health`: checks that this change makes no file's code health worse (ADR 0011).
+//   pnpm health          score changed files against where the branch left main; exit 1 on a problem
+//   pnpm health --list   also list every file below 10, worst first
+// The base is `origin/main`; set HEALTH_BASE to compare with another ref.
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { analyse } from "./analyse.ts";
-import {
-	type Baseline,
-	checkBaseline,
-	type FileResult,
-	rebaseline,
-	thresholdFor,
-	updateBaseline,
-} from "./baseline.ts";
-import { scoreFile } from "./score.ts";
+import { changedFiles, listFiles, mergeBase, openRepo, type Repo, readAt } from "./git.ts";
+import { type Change, checkChanges, type Problem, type Scored, THRESHOLD } from "./ratchet.ts";
+import { isScored, ROOTS, scoreSource } from "./source.ts";
+import { asRevision, type RepoPath, type Revision } from "./types.ts";
 
-const ROOTS = ["apps", "packages", "scripts"];
-const SOURCE = /\.(ts|tsx|mjs)$/;
-const TEST = /(^|\/)(test|e2e)\/|\.(test|spec)\.[a-z]+$/;
-// A file marks itself generated with an `@generated` comment near the top.
-const GENERATED = /@generated\b/;
+const repo = openRepo(ROOTS);
+const ref = asRevision(process.env.HEALTH_BASE ?? "origin/main");
+// pnpm passes a `--` separator through to the script, so look for the flag anywhere.
+const list = process.argv.slice(2).includes("--list");
 
-const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
-const baselinePath = join(root, "quality", "code-health.json");
-
-function sourceFiles(): string[] {
-	// Untracked files count too, so a new file is checked before it is committed.
-	const out = execFileSync(
-		"git",
-		["ls-files", "--cached", "--others", "--exclude-standard", "--", ...ROOTS],
-		{ cwd: root, encoding: "utf8" },
-	);
-	return [...new Set(out.split("\n"))]
-		.filter((path) => SOURCE.test(path) && !path.endsWith(".d.ts"))
-		.sort();
-}
-
-function score(path: string): FileResult | undefined {
-	let source: string;
+function scoreNow(path: RepoPath): Scored | undefined {
 	try {
-		source = readFileSync(join(root, path), "utf8");
-	} catch {
-		return undefined; // listed by git but deleted in the working tree
-	}
-	if (GENERATED.test(source.split("\n", 5).join("\n"))) return undefined;
-	const test = TEST.test(path);
-	const { score, findings } = scoreFile(analyse(path, source), { test });
-	return { path, test, score, findings };
-}
-
-function readBaseline(): Baseline {
-	try {
-		return JSON.parse(readFileSync(baselinePath, "utf8")) as Baseline;
+		return scoreSource({ path, text: readFileSync(join(repo.root, path), "utf8") });
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
+		// Listed by git but deleted in the working tree.
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
 		throw err;
 	}
 }
 
-function writeBaseline(baseline: Baseline): void {
-	writeFileSync(baselinePath, `${JSON.stringify(baseline, null, "\t")}\n`);
+function changes(repo: Repo, base: Revision): Change[] {
+	return changedFiles(repo, base)
+		.filter((file) => isScored(file.path))
+		.flatMap((file) => {
+			const now = scoreNow(file.path);
+			if (!now) return [];
+			const before = file.basePath
+				? scoreSource({ path: file.basePath, text: readAt(repo, base, file.basePath) })
+				: undefined;
+			return [{ path: file.path, now, ...(before ? { base: before } : {}) }];
+		});
 }
 
-const results = sourceFiles()
-	.map(score)
-	.filter((r) => r !== undefined);
-// pnpm passes a `--` separator through to the script.
-const mode = process.argv.slice(2).find((arg) => arg !== "--");
-
-if (mode === "--update" || mode === "--rebaseline") {
-	const next = mode === "--update" ? updateBaseline(results, readBaseline()) : rebaseline(results);
-	writeBaseline(next);
-	console.log(`Wrote ${Object.keys(next).length} files to quality/code-health.json.`);
-} else if (mode !== undefined) {
-	console.error(`Unknown option ${mode}. Use --update or --rebaseline.`);
-	process.exitCode = 2;
-}
-
-const baseline = readBaseline();
-const problems = checkBaseline(results, baseline);
-for (const problem of problems) {
-	console.error(`\n${problem.path} ${problem.message}`);
-	if (problem.kind === "below-threshold" || problem.kind === "worse") {
+function report(problems: Problem[]): void {
+	for (const problem of problems) {
+		console.error(`\n${problem.path} ${problem.message}`);
 		for (const f of problem.findings) {
 			console.error(
 				`  ${problem.path}:${f.line}  ${f.rule}  ${f.message}  (−${f.penalty.toFixed(2)})`,
@@ -90,14 +47,34 @@ for (const problem of problems) {
 		}
 	}
 }
-const below = results.filter((r) => r.score < thresholdFor(r)).length;
-if (problems.length > 0) {
+
+function belowThreshold(): { path: RepoPath; score: number }[] {
+	return listFiles(repo)
+		.filter(isScored)
+		.flatMap((path) => {
+			const scored = scoreNow(path);
+			return scored && scored.score < THRESHOLD ? [{ path, score: scored.score }] : [];
+		})
+		.sort((a, b) => a.score - b.score);
+}
+
+const base = mergeBase(repo, ref);
+if (!base) {
 	console.error(
-		`\nCode health: ${problems.length} file(s) failed. Thresholds: source 9.5, tests 8.`,
+		`Cannot find ${ref} to compare with. Run \`git fetch origin main\`, or set HEALTH_BASE.`,
 	);
-	process.exitCode ||= 1;
+	process.exit(2);
+}
+
+const checked = changes(repo, base);
+const problems = checkChanges(checked);
+report(problems);
+const below = belowThreshold();
+if (list) for (const file of below) console.log(`${file.score.toFixed(2)}  ${file.path}`);
+const summary = `${checked.length} changed file(s) checked against ${ref}; ${below.length} file(s) in the repo below ${THRESHOLD}.`;
+if (problems.length > 0) {
+	console.error(`\nCode health: ${problems.length} file(s) failed. ${summary}`);
+	process.exitCode = 1;
 } else {
-	console.log(
-		`Code health: ${results.length} files checked, ${below} below threshold and none worse.`,
-	);
+	console.log(`Code health: no file got worse. ${summary}`);
 }

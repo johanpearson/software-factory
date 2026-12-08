@@ -1,9 +1,0 @@
-{
-	"apps/web/src/api.ts": 9.23,
-	"apps/worker/src/main.ts": 8.68,
-	"apps/worker/src/runtime/run-job.ts": 8.41,
-	"apps/worker/src/runtime/run-session.ts": 8.09,
-	"packages/contracts/src/workflow.ts": 8.53,
-	"packages/engine/src/engine.ts": 5.07,
-	"packages/engine/src/reducer.ts": 6.94
-}

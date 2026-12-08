@@ -76,6 +76,9 @@ describe("functions", () => {
 		);
 		expect(fn.params).toBe(4);
 		expect(fn.stringParams).toBe(2);
+		// `...d: string[]` is an array, not a bare primitive.
+		expect(fn.typedParams).toBe(4);
+		expect(fn.primitiveParams).toBe(3);
 	});
 
 	it("leaves the lines of nested functions out of the outer function's length", () => {
