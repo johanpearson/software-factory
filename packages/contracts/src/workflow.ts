@@ -110,6 +110,118 @@ export function stepOutcomes(step: Step): readonly string[] {
 	return step.type === "approval" ? approvalOutcomes : step.outcomes;
 }
 
+type Path = (string | number)[];
+
+/** One thing wrong with a definition, and where. */
+interface Issue {
+	path: Path;
+	message: string;
+}
+
+/** What each check may look at: the definition's steps, by key. */
+type Steps = Record<string, Step>;
+
+const hasStep = (steps: Steps, key: string): boolean => Object.hasOwn(steps, key);
+
+const isTerminal = (target: string): boolean =>
+	(terminalTargets as readonly string[]).includes(target);
+
+/** Steps a run can reach from `start`, following every transition. */
+function reachableFrom(start: string, steps: Steps): Set<string> {
+	const reachable = new Set<string>();
+	const queue = hasStep(steps, start) ? [start] : [];
+	for (let key = queue.pop(); key !== undefined; key = queue.pop()) {
+		if (reachable.has(key)) continue;
+		reachable.add(key);
+		for (const t of steps[key]?.next ?? []) if (hasStep(steps, t.to)) queue.push(t.to);
+	}
+	return reachable;
+}
+
+function startIssues(def: { start: string; steps: Steps }): Issue[] {
+	if (hasStep(def.steps, def.start)) return [];
+	return [{ path: ["start"], message: `unknown step "${def.start}"` }];
+}
+
+/** Placeholders in an agent task's text that are not step variables. */
+function variableIssues(key: string, step: Step): Issue[] {
+	if (step.type !== "agent_task") return [];
+	const texts = [step.instructions, ...step.produces.map((p) => p.path)];
+	return texts
+		.flatMap(placeholdersIn)
+		.filter((name) => !isStepVariable(name))
+		.map((name) => ({ path: ["steps", key], message: `unknown step variable {${name}}` }));
+}
+
+/** An approval can only bind to an agent task that declares what it produces. */
+function bindIssues(key: string, step: Step, steps: Steps): Issue[] {
+	if (step.type !== "approval" || step.bind === undefined) return [];
+	const target = steps[step.bind];
+	if (target?.type === "agent_task" && target.produces.length > 0) return [];
+	return [
+		{
+			path: ["steps", key, "bind"],
+			message: `"${step.bind}" must be an agent_task step that declares produces`,
+		},
+	];
+}
+
+/** Each transition must lead somewhere that exists and match an outcome the step can report. */
+function transitionIssues(key: string, step: Step, steps: Steps): Issue[] {
+	const outcomes = stepOutcomes(step);
+	return step.next.flatMap((t, i): Issue[] => {
+		const path = ["steps", key, "next", i];
+		const unknownTarget = !hasStep(steps, t.to) && !isTerminal(t.to);
+		const unknownOutcome = t.when !== undefined && !outcomes.includes(t.when.outcome);
+		return [
+			...(unknownTarget ? [{ path: [...path, "to"], message: `unknown step "${t.to}"` }] : []),
+			...(unknownOutcome
+				? [
+						{
+							path: [...path, "when", "outcome"],
+							message: `step "${key}" never reports outcome "${t.when?.outcome}"`,
+						},
+					]
+				: []),
+		];
+	});
+}
+
+/** Every outcome needs a route; otherwise a run could stop with nowhere to go. */
+function routingIssues(key: string, step: Step): Issue[] {
+	return stepOutcomes(step)
+		.filter((outcome) => !step.next.some((t) => !t.when || t.when.outcome === outcome))
+		.map((outcome) => ({
+			path: ["steps", key, "next"],
+			message: `no transition for outcome "${outcome}"`,
+		}));
+}
+
+/** The graph a step sits in: all steps by key, and which of them a run can reach. */
+interface Graph {
+	steps: Steps;
+	reachable: Set<string>;
+}
+
+function stepIssues(key: string, { steps, reachable }: Graph): Issue[] {
+	const step = steps[key] as Step;
+	return [
+		...variableIssues(key, step),
+		...bindIssues(key, step, steps),
+		...transitionIssues(key, step, steps),
+		...routingIssues(key, step),
+		...(reachable.has(key) ? [] : [{ path: ["steps", key], message: "step is unreachable" }]),
+	];
+}
+
+function definitionIssues(def: { start: string; steps: Steps }): Issue[] {
+	const reachable = reachableFrom(def.start, def.steps);
+	return [
+		...startIssues(def),
+		...Object.keys(def.steps).flatMap((key) => stepIssues(key, { steps: def.steps, reachable })),
+	];
+}
+
 export const WorkflowDefinition = z
 	.strictObject({
 		key: z.string().regex(/^[a-z][a-z0-9_.-]*$/),
@@ -118,72 +230,8 @@ export const WorkflowDefinition = z
 		steps: z.record(StepKey, Step),
 	})
 	.superRefine((def, ctx) => {
-		const keys = new Set(Object.keys(def.steps));
-		if (!keys.has(def.start)) {
-			ctx.addIssue({ code: "custom", path: ["start"], message: `unknown step "${def.start}"` });
-		}
-		const reachable = new Set<string>();
-		const queue = keys.has(def.start) ? [def.start] : [];
-		while (queue.length > 0) {
-			const key = queue.pop() as string;
-			if (reachable.has(key)) continue;
-			reachable.add(key);
-			for (const t of def.steps[key]?.next ?? []) {
-				if (keys.has(t.to)) queue.push(t.to);
-			}
-		}
-		for (const [key, step] of Object.entries(def.steps)) {
-			if (step.type === "agent_task") {
-				const texts = [step.instructions, ...step.produces.map((p) => p.path)];
-				for (const name of texts.flatMap(placeholdersIn).filter((n) => !isStepVariable(n))) {
-					ctx.addIssue({
-						code: "custom",
-						path: ["steps", key],
-						message: `unknown step variable {${name}}`,
-					});
-				}
-			}
-			if (step.type === "approval" && step.bind !== undefined) {
-				const target = def.steps[step.bind];
-				if (target?.type !== "agent_task" || target.produces.length === 0) {
-					ctx.addIssue({
-						code: "custom",
-						path: ["steps", key, "bind"],
-						message: `"${step.bind}" must be an agent_task step that declares produces`,
-					});
-				}
-			}
-			const outcomes = stepOutcomes(step);
-			step.next.forEach((t, i) => {
-				const path = ["steps", key, "next", i];
-				if (!keys.has(t.to) && !(terminalTargets as readonly string[]).includes(t.to)) {
-					ctx.addIssue({
-						code: "custom",
-						path: [...path, "to"],
-						message: `unknown step "${t.to}"`,
-					});
-				}
-				if (t.when && !outcomes.includes(t.when.outcome)) {
-					ctx.addIssue({
-						code: "custom",
-						path: [...path, "when", "outcome"],
-						message: `step "${key}" never reports outcome "${t.when.outcome}"`,
-					});
-				}
-			});
-			// Every outcome needs a route; otherwise a run could stop with nowhere to go.
-			for (const outcome of outcomes) {
-				if (!step.next.some((t) => !t.when || t.when.outcome === outcome)) {
-					ctx.addIssue({
-						code: "custom",
-						path: ["steps", key, "next"],
-						message: `no transition for outcome "${outcome}"`,
-					});
-				}
-			}
-			if (!reachable.has(key)) {
-				ctx.addIssue({ code: "custom", path: ["steps", key], message: "step is unreachable" });
-			}
+		for (const { path, message } of definitionIssues(def)) {
+			ctx.addIssue({ code: "custom", path, message });
 		}
 	});
 export type WorkflowDefinition = z.infer<typeof WorkflowDefinition>;
