@@ -17,7 +17,7 @@ import {
 	cognitiveComplexity,
 	countBumps,
 } from "./complexity.ts";
-import { findCopies } from "./duplication.ts";
+import { type CopiedBlock, findCopiedBlocks, findCopies, MIN_BLOCK_NODES } from "./duplication.ts";
 
 export type { AssertionBlock } from "./assertions.ts";
 export type { Node } from "./ast.ts";
@@ -56,8 +56,13 @@ export interface FunctionMetrics {
 	callers: number;
 }
 
-/** A function that repeats an earlier one in the file with only names or values changed. */
+/**
+ * Code that repeats earlier code in the file with only names or values changed: a whole
+ * function, or a run of statements inside one (or at the top level).
+ */
 export interface Duplicate {
+	kind: "function" | "block";
+	/** The copied function, or for a block the function it is in. */
 	name: string;
 	line: number;
 	/** Lines the copy spans, nested functions included. */
@@ -97,7 +102,7 @@ export function analyse(filename: string, source: string): FileMetrics {
 		functions: found.map((fn) => ({ ...fn.metrics, callers: callersOf(fn, found) })),
 		namedFunctions: found.filter((fn) => fn.ownName !== undefined).length,
 		cohesion: cohesion(program),
-		duplicates: findDuplicates(found, lineOf),
+		duplicates: findDuplicates({ program, found, lineOf }),
 		assertionBlocks: findAssertionBlocks(program, lineOf),
 	};
 }
@@ -175,24 +180,72 @@ function callersOf(fn: Found, all: Found[]): number {
 	return all.filter((other) => other !== fn && other.uses.has(name)).length;
 }
 
-/** Copies of an earlier function. A copy inside a reported copy is not reported again. */
-function findDuplicates(found: Found[], lineOf: (offset: number) => number): Duplicate[] {
+interface DuplicateSearch {
+	program: Node;
+	found: Found[];
+	lineOf: (offset: number) => number;
+}
+
+/** A copy found in the file, with the source range it covers. */
+interface Located {
+	start: number;
+	end: number;
+	duplicate: Duplicate;
+}
+
+/**
+ * Copied functions and copied blocks of statements. A copy inside another copy, of either kind,
+ * is not reported again.
+ */
+function findDuplicates(search: DuplicateSearch): Duplicate[] {
+	const blocks = findCopiedBlocks(search.program, MIN_BLOCK_NODES).map((block) =>
+		copiedBlock(block, search),
+	);
+	const copies = [...copiedFunctions(search), ...blocks].sort(
+		(a, b) => a.start - b.start || b.end - a.end,
+	);
+	const kept: Located[] = [];
+	for (const copy of copies) {
+		if (!kept.some((outer) => outer.start <= copy.start && copy.end <= outer.end)) kept.push(copy);
+	}
+	return kept.map(({ duplicate }) => duplicate);
+}
+
+function copiedFunctions({ found, lineOf }: DuplicateSearch): Located[] {
 	const shape = { of: (fn: Found) => [fn.node], blank: "names-and-literals" } as const;
-	const reported: Node[] = [];
-	return findCopies(found, shape).flatMap(({ copy, original, nodes }) => {
-		const { node, metrics } = copy;
-		if (reported.some((outer) => outer.start <= node.start && node.end <= outer.end)) return [];
-		reported.push(node);
-		return [
-			{
-				name: metrics.name,
-				line: metrics.line,
-				lines: lineOf(node.end) - metrics.line + 1,
-				nodes,
-				original: { name: original.metrics.name, line: original.metrics.line },
-			},
-		];
-	});
+	return findCopies(found, shape).map(({ copy, original, nodes }) => ({
+		start: copy.node.start,
+		end: copy.node.end,
+		duplicate: {
+			kind: "function",
+			name: copy.metrics.name,
+			line: copy.metrics.line,
+			lines: lineOf(copy.node.end) - copy.metrics.line + 1,
+			nodes,
+			original: { name: original.metrics.name, line: original.metrics.line },
+		},
+	}));
+}
+
+function copiedBlock(block: CopiedBlock, { found, lineOf }: DuplicateSearch): Located {
+	const line = lineOf(block.start);
+	const original = {
+		name: enclosingName(found, block.originalStart),
+		line: lineOf(block.originalStart),
+	};
+	const name = enclosingName(found, block.start);
+	const lines = lineOf(block.end) - line + 1;
+	return {
+		start: block.start,
+		end: block.end,
+		duplicate: { kind: "block", name, line, lines, nodes: block.nodes, original },
+	};
+}
+
+/** The innermost function around an offset; functions are found outermost first. */
+function enclosingName(found: Found[], offset: number): string {
+	const around = found.filter(({ node }) => node.start <= offset && offset < node.end);
+	return around.at(-1)?.metrics.name ?? "(top level)";
 }
 
 const NAMING_PARENTS: Record<string, string> = {

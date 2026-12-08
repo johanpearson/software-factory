@@ -3,7 +3,8 @@
 // approaches 1 without going below it, so a very bad file still shows progress as it improves.
 // Only a file with no findings scores 10, which is the threshold (ADR 0011); the weights decide
 // which file to fix first, not whether it passes.
-import type { FileMetrics, FunctionMetrics } from "./analyse.ts";
+import type { Duplicate, FileMetrics, FunctionMetrics } from "./analyse.ts";
+import { MIN_BLOCK_NODES } from "./duplication.ts";
 
 export interface Finding {
 	rule: string;
@@ -41,7 +42,10 @@ export const LIMITS = {
 	brainCallers: 2,
 	brainClassFunctions: 15,
 	cohesionGroups: 1,
+	/** A copied function, in syntax-tree nodes. */
 	duplicateNodes: 20,
+	/** A copied block of statements, found from this size (duplication.ts). */
+	duplicateBlockNodes: MIN_BLOCK_NODES,
 	duplicateAssertions: 3,
 } as const;
 
@@ -251,14 +255,22 @@ function functionFindings(fn: FunctionMetrics): Finding[] {
 }
 
 function duplicateFindings(metrics: FileMetrics): Finding[] {
-	return metrics.duplicates
-		.filter((copy) => copy.nodes >= LIMITS.duplicateNodes)
-		.map((copy) => ({
-			rule: "duplicated-code",
-			line: copy.line,
-			penalty: 0.4,
-			message: `${copy.name} repeats ${copy.original.name} (line ${copy.original.line}) with only names or values changed`,
-		}));
+	return metrics.duplicates.filter(isLargeEnough).map((copy) => ({
+		rule: "duplicated-code",
+		line: copy.line,
+		penalty: 0.4,
+		message: `${describeCopy(copy)} with only names or values changed`,
+	}));
+}
+
+function isLargeEnough(copy: Duplicate): boolean {
+	const min = copy.kind === "block" ? LIMITS.duplicateBlockNodes : LIMITS.duplicateNodes;
+	return copy.nodes >= min;
+}
+
+function describeCopy({ kind, name, lines, original }: Duplicate): string {
+	if (kind === "function") return `${name} repeats ${original.name} (line ${original.line})`;
+	return `${name}: ${lines} line(s) repeat code in ${original.name} (line ${original.line})`;
 }
 
 function testFindings(metrics: FileMetrics): Finding[] {
