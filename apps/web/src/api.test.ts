@@ -93,7 +93,7 @@ describe("apiPost and the CSRF token", () => {
 	});
 
 	it("says what to do when the session itself is gone", async () => {
-		vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) =>
+		vi.stubGlobal("fetch", async (_url: string, init: RequestInit = {}) =>
 			init.method === "POST"
 				? new Response(JSON.stringify({ error: "csrf" }), { status: 403 })
 				: new Response("{}", { status: 401 }),

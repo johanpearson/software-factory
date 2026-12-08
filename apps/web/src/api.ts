@@ -41,45 +41,65 @@ async function send(method: "GET" | "POST", path: string, body?: unknown): Promi
 	});
 }
 
+/** What a request asks for. */
+interface ApiCall {
+	method: "GET" | "POST";
+	path: string;
+	body?: unknown;
+}
+
+/** A response, with the error body read once if the call failed. */
+interface Answer {
+	res: Response;
+	detail: unknown;
+}
+
+async function answer(method: "GET" | "POST", path: string, body?: unknown): Promise<Answer> {
+	const res = await send(method, path, body);
+	return { res, detail: res.ok ? undefined : await res.json().catch(() => ({})) };
+}
+
+type ErrorBody = { error?: string; message?: string };
+const errorBody = (detail: unknown): ErrorBody =>
+	typeof detail === "object" && detail ? (detail as ErrorBody) : {};
+
+/**
+ * A 403 "csrf" means the token is missing or stale, not that the caller may not do this. Read the
+ * session once and try again; if that does not help, the session is gone.
+ */
+async function answerWithCsrfRetry(call: ApiCall): Promise<Answer> {
+	const { method, path, body } = call;
+	const first = await answer(method, path, body);
+	const isStaleToken =
+		!first.res.ok && first.res.status === 403 && errorBody(first.detail).error === "csrf";
+	if (!isStaleToken) return first;
+	if (!(await refreshCsrfToken())) {
+		throw new ApiError(403, "csrf", "Your session has expired. Reload the page and sign in again.");
+	}
+	return answer(method, path, body);
+}
+
+function apiErrorFor({ res, detail }: Answer, call: string): ApiError {
+	const { error, message } = errorBody(detail);
+	return new ApiError(
+		res.status,
+		error ?? "error",
+		error === "csrf"
+			? "The page lost its session token. Reload the page."
+			: (message ?? `${call}: ${res.status}`),
+	);
+}
+
 async function request<S extends z.ZodType>(
 	method: "GET" | "POST",
 	path: string,
 	schema: S,
 	body?: unknown,
 ): Promise<z.infer<S>> {
-	let res = await send(method, path, body);
-	let detail: unknown = res.ok ? undefined : await res.json().catch(() => ({}));
-	const code = (d: unknown) => (typeof d === "object" && d ? (d as { error?: string }).error : "");
-
-	// A 403 "csrf" means the token is missing or stale, not that the caller may not do this. Read
-	// the session once and try again; if that does not help, the session is gone.
-	if (!res.ok && res.status === 403 && code(detail) === "csrf") {
-		if (await refreshCsrfToken()) {
-			res = await send(method, path, body);
-			detail = res.ok ? undefined : await res.json().catch(() => ({}));
-		} else {
-			throw new ApiError(
-				403,
-				"csrf",
-				"Your session has expired. Reload the page and sign in again.",
-			);
-		}
-	}
-	if (!res.ok) {
-		const { error, message } = (typeof detail === "object" && detail ? detail : {}) as {
-			error?: string;
-			message?: string;
-		};
-		throw new ApiError(
-			res.status,
-			error ?? "error",
-			error === "csrf"
-				? "The page lost its session token. Reload the page."
-				: (message ?? `${method} ${path}: ${res.status}`),
-		);
-	}
+	const done = await answerWithCsrfRetry({ method, path, body });
+	if (!done.res.ok) throw apiErrorFor(done, `${method} ${path}`);
 	// 204 has no body; schemas for such calls accept undefined.
-	const json: unknown = res.status === 204 ? undefined : await res.json();
+	const json: unknown = done.res.status === 204 ? undefined : await done.res.json();
 	return schema.parse(json);
 }
 
