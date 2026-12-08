@@ -1,5 +1,5 @@
 import type { JobResult, ProducedArtefact } from "@factory/contracts";
-import { pickOutcome } from "./prompt.ts";
+import { pickOutcome } from "./outcome.ts";
 import { toResumeAt } from "./resume-at.ts";
 import type { SessionOutcome } from "./run-session.ts";
 

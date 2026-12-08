@@ -18,11 +18,10 @@ export class LeaseLostError extends Error {
 
 export class ApiError extends Error {
 	override name = "ApiError";
-	constructor(
-		readonly status: number,
-		message: string,
-	) {
-		super(message);
+	readonly status: number;
+	constructor(failure: { status: number; message: string }) {
+		super(failure.message);
+		this.status = failure.status;
 	}
 }
 
@@ -41,17 +40,21 @@ interface ClientOptions {
 	fetch?: typeof fetch;
 }
 
+interface ApiCall<T> {
+	method: "GET" | "POST";
+	path: string;
+	/** Null for a response with no body. */
+	schema: z.ZodType<T> | null;
+	body?: unknown;
+	signal?: AbortSignal;
+}
+
 /** Every response is parsed with the shared contract: the API is an external boundary. */
 export function createWorkerApi(options: ClientOptions): WorkerApi {
 	const doFetch = options.fetch ?? fetch;
 
-	async function call<T>(
-		method: "GET" | "POST",
-		path: string,
-		schema: z.ZodType<T> | null,
-		body?: unknown,
-		signal?: AbortSignal,
-	): Promise<T> {
+	async function call<T>(request: ApiCall<T>): Promise<T> {
+		const { method, path, schema, body, signal } = request;
 		const res = await doFetch(new URL(path, options.baseUrl), {
 			method,
 			headers: {
@@ -62,22 +65,34 @@ export function createWorkerApi(options: ClientOptions): WorkerApi {
 			signal,
 		});
 		if (res.status === 409) throw new LeaseLostError(`409 on ${method} ${path}`);
-		if (!res.ok) throw new ApiError(res.status, `${res.status} on ${method} ${path}`);
+		if (!res.ok)
+			throw new ApiError({ status: res.status, message: `${res.status} on ${method} ${path}` });
 		if (!schema) return undefined as T;
 		return schema.parse(await res.json());
 	}
 
 	const job = (id: string) => `/worker/jobs/${id}`;
+	const post = <T>(path: string, schema: z.ZodType<T> | null, body?: unknown) =>
+		call({ method: "POST", path, schema, body });
 	return {
 		lease: (waitSeconds, signal) =>
-			call("POST", "/worker/lease", LeaseResponse, { waitSeconds }, signal),
-		heartbeat: (id) => call("POST", `${job(id)}/heartbeat`, HeartbeatResponse),
-		postEvents: (id, events) => call("POST", `${job(id)}/events`, null, { events }),
-		complete: (id, result) => call("POST", `${job(id)}/complete`, CompleteJobResponse, result),
-		requestApproval: (id, request) =>
-			call("POST", `${job(id)}/approvals`, ToolApprovalStatus, request),
+			call({
+				method: "POST",
+				path: "/worker/lease",
+				schema: LeaseResponse,
+				body: { waitSeconds },
+				signal,
+			}),
+		heartbeat: (id) => post(`${job(id)}/heartbeat`, HeartbeatResponse),
+		postEvents: (id, events) => post(`${job(id)}/events`, null, { events }),
+		complete: (id, result) => post(`${job(id)}/complete`, CompleteJobResponse, result),
+		requestApproval: (id, request) => post(`${job(id)}/approvals`, ToolApprovalStatus, request),
 		getApproval: (id, approvalId) =>
-			call("GET", `${job(id)}/approvals/${approvalId}`, ToolApprovalStatus),
+			call({
+				method: "GET",
+				path: `${job(id)}/approvals/${approvalId}`,
+				schema: ToolApprovalStatus,
+			}),
 	};
 }
 
@@ -90,6 +105,7 @@ export async function enrol(
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(request),
 	});
-	if (!res.ok) throw new ApiError(res.status, `enrolment failed with ${res.status}`);
+	if (!res.ok)
+		throw new ApiError({ status: res.status, message: `enrolment failed with ${res.status}` });
 	return EnrolWorkerResponse.parse(await res.json());
 }

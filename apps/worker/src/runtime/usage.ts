@@ -33,19 +33,19 @@ export function usageFromResult(result: SDKResultMessage, role?: string): UsageR
  * the larger model's price per token outweighs the helper's volume. Tokens break a tie.
  */
 export function dominantModel(modelUsage: SDKResultMessage["modelUsage"]): string | undefined {
-	let best: string | undefined;
-	let bestCost = -1;
-	let bestTokens = -1;
+	let best: { model: string; cost: number; tokens: number } | undefined;
 	for (const [model, u] of Object.entries(modelUsage)) {
 		const tokens =
 			u.inputTokens + u.outputTokens + u.cacheReadInputTokens + u.cacheCreationInputTokens;
-		if (u.costUSD > bestCost || (u.costUSD === bestCost && tokens > bestTokens)) {
-			best = model;
-			bestCost = u.costUSD;
-			bestTokens = tokens;
-		}
+		const candidate = { model, cost: u.costUSD, tokens };
+		if (!best || outranks(candidate, best)) best = candidate;
 	}
-	return best;
+	return best?.model;
+}
+
+/** Higher cost wins; equal cost goes to the model that read and wrote more tokens. */
+function outranks(a: { cost: number; tokens: number }, b: { cost: number; tokens: number }) {
+	return a.cost === b.cost ? a.tokens > b.tokens : a.cost > b.cost;
 }
 
 export function errorText(result: SDKResultMessage): string {

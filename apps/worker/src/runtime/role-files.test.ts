@@ -13,14 +13,18 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-const role = (name: string, yaml: string) =>
-	writeFileSync(join(dir, "roles", `${name}.yaml`), yaml);
+const role = (file: { name: string; yaml: string }) =>
+	writeFileSync(join(dir, "roles", `${file.name}.yaml`), file.yaml);
 const prompt = (name: string, text: string) => writeFileSync(join(dir, "prompts", name), text);
+const expectRoleError = (yaml: string, message: RegExp) => {
+	role({ name: "product_manager", yaml });
+	expect(() => loadRoles(dir)).toThrow(message);
+};
 const good = "profile: author\nmodel: sonnet\nprompt: pm.md\n";
 
 describe("loadRoles", () => {
 	it("loads a role with its profile, model and prompt text", () => {
-		role("product_manager", good);
+		role({ name: "product_manager", yaml: good });
 		prompt("pm.md", "  You are a PM.\n");
 		expect(loadRoles(dir).setupFor("product_manager")).toEqual({
 			profile: "author",
@@ -30,38 +34,39 @@ describe("loadRoles", () => {
 	});
 
 	it("returns undefined for an unknown role", () => {
-		role("product_manager", good);
+		role({ name: "product_manager", yaml: good });
 		prompt("pm.md", "x");
 		expect(loadRoles(dir).setupFor("mystery")).toBeUndefined();
 	});
 
 	it("names the file and field when the profile is unknown", () => {
-		role("product_manager", "profile: root\nmodel: sonnet\nprompt: pm.md\n");
+		role({ name: "product_manager", yaml: "profile: root\nmodel: sonnet\nprompt: pm.md\n" });
 		prompt("pm.md", "x");
 		expect(() => loadRoles(dir)).toThrow(/product_manager\.yaml: profile:/);
 	});
 
 	it("rejects unknown keys so a typo cannot silently drop a setting", () => {
-		role("product_manager", `${good}modle: opus\n`);
+		role({ name: "product_manager", yaml: `${good}modle: opus\n` });
 		prompt("pm.md", "x");
 		expect(() => loadRoles(dir)).toThrow(RoleFileError);
 	});
 
-	it("rejects a prompt reference that is a path", () => {
-		role("product_manager", "profile: author\nmodel: sonnet\nprompt: ../secret.md\n");
-		expect(() => loadRoles(dir)).toThrow(/product_manager\.yaml: prompt:/);
-	});
-
 	it("names the prompt file when it is missing or empty", () => {
-		role("product_manager", good);
+		role({ name: "product_manager", yaml: good });
 		expect(() => loadRoles(dir)).toThrow(/pm\.md: cannot read/);
 		prompt("pm.md", "  \n");
 		expect(() => loadRoles(dir)).toThrow(/pm\.md: the prompt is empty/);
 	});
 
-	it("names the file when the YAML is malformed", () => {
-		role("product_manager", "profile: [author\n");
-		expect(() => loadRoles(dir)).toThrow(/product_manager\.yaml: invalid YAML/);
+	it.each([
+		[
+			"a prompt reference that is a path",
+			"profile: author\nmodel: sonnet\nprompt: ../secret.md\n",
+			"prompt:",
+		],
+		["malformed YAML", "profile: [author\n", "invalid YAML"],
+	])("names the file for %s", (_what, yaml, problem) => {
+		expectRoleError(yaml, new RegExp(`product_manager\\.yaml: ${problem}`));
 	});
 
 	it("fails when there are no role files", () => {
