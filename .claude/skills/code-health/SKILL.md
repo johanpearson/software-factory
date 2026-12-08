@@ -37,6 +37,18 @@ It gives the file and line, the rule, the function and the measure against its l
 | duplicated-code | Extract the repeated statements or functions into one helper that takes the differences as parameters. For "same outline and size", check whether the two really share a shape; if so, share the helper. |
 | large-assertion-block, duplicated-assertion-block (tests) | Table-driven tests with `it.each`, or a helper that asserts one shape. |
 
+## Splitting a file: tests first
+
+A split moves code into new files that have no tests of their own. The health score cannot see that, so check it yourself.
+
+1. **Before you move anything**, measure the file's coverage: `pnpm --filter <package> exec vitest run --coverage --coverage.include='src/**'`. If the package lacks `@vitest/coverage-v8`, add it as a dev dependency at the same version as `vitest`.
+2. List the lines and branches no test reaches in the code you will move. For each, either write a test now, against the old code, or decide it is a defensive guard (an insert that "returned nothing") and say so in the PR.
+3. Write the missing tests against the **old** file, and see them pass. Then split. The same tests passing afterwards is the evidence that behaviour did not change.
+4. After the split, measure again. No moved module should be less covered than the file it came from.
+5. Prove each new test can fail: break the line it covers, see the test fail, put the line back.
+
+Integration tests through the public class are enough for most modules. Do not write a unit test per new file just to have one; cover the behaviour that has no test.
+
 ## Do not
 
 - Do not write `type RunId = string`. The rule counts the bare type, and the alias gives none of the safety. Use a branded type.
@@ -47,4 +59,5 @@ It gives the file and line, the rule, the function and the measure against its l
 ## Check before you finish
 
 1. `pnpm health` reports no file got worse, and files you meant to fix are at 10.
-2. `pnpm check` passes. Refactors must not change behaviour, so tests pass unchanged.
+2. `pnpm check` passes. Refactors must not change behaviour, so existing tests pass unchanged. Tests you add for uncovered paths are fine.
+3. If you split a file, the coverage steps above are done and the PR says what they found.
