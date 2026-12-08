@@ -5,21 +5,23 @@ export {
 	contentHashOf,
 	ForbiddenError,
 } from "./approvals.ts";
-export { hashDefinition, parseDefinition } from "./definition.ts";
 export {
 	type Actor,
 	AGENT_TASK_QUEUE,
 	type AgentTaskJob,
 	type CommandResult,
-	DefinitionConflictError,
 	type EngineLogger,
-	type EngineOptions,
+} from "./context.ts";
+export { hashDefinition, parseDefinition } from "./definition.ts";
+export type { EngineOptions } from "./engine.ts";
+export { WorkflowEngine } from "./engine.ts";
+export {
+	DefinitionConflictError,
 	IdeaStateError,
 	LeaseLostError,
 	NotFoundError,
 	RunStateError,
-	WorkflowEngine,
-} from "./engine.ts";
+} from "./errors.ts";
 export {
 	type Decision,
 	decide,
