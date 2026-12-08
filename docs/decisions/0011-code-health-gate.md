@@ -52,6 +52,7 @@ TypeScript 7 has no JavaScript compiler API, so a script cannot get an AST from 
   A renamed file keeps its score from main, so moving a file is not penalised. Splitting a file does not escape the gate: the new files must score 10. Untracked files count as new, so a new file is checked before it is committed.
 - **No baseline file.** Main is the record. Improvements are kept because the next change is compared with the improved main. There is nothing to update by hand or by bot, and a change to a rule or weight never needs a re-baseline: both sides of the comparison are scored with the same rules.
 - **It runs in `pnpm check`** after lint, and as its own step in CI's `check` job. CI checks out the full history (`fetch-depth: 0`) so `origin/main` is there. `HEALTH_BASE` sets another ref to compare with. `pnpm health --list` lists every file below 10, worst first.
+- **A codebase score, for information.** `pnpm health` prints the mean file score weighted by lines, the plain mean and the count of files at 10, for source and tests separately (#148). `--list` adds the same figures at the merge base, so a branch shows its effect. Nothing gates on it.
 - **Not scored, on purpose:** *developer congestion* and *complex code by former contributors*. Both measure team history, which says little with one operator.
 
 ## Consequences

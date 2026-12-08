@@ -4,7 +4,16 @@
 // The base is `origin/main`; set HEALTH_BASE to compare with another ref.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { changedFiles, listFiles, mergeBase, openRepo, type Repo, readAt } from "./git.ts";
+import { type CodebaseScore, type CodebaseScores, scoreCodebase } from "./codebase.ts";
+import {
+	changedFiles,
+	listFiles,
+	listFilesAt,
+	mergeBase,
+	openRepo,
+	type Repo,
+	readAt,
+} from "./git.ts";
 import { type Change, checkChanges, type Problem, type Scored, THRESHOLD } from "./ratchet.ts";
 import { isScored, ROOTS, scoreSource } from "./source.ts";
 import { asRevision, type RepoPath, type Revision } from "./types.ts";
@@ -58,6 +67,36 @@ function belowThreshold(): { path: RepoPath; score: number }[] {
 		.sort((a, b) => a.score - b.score);
 }
 
+function describe(label: string, score: CodebaseScore): string {
+	const { files, weighted, mean, atTen } = score;
+	return `${label}: ${weighted.toFixed(2)} weighted by lines, ${mean.toFixed(2)} mean, ${atTen} of ${files} files at 10`;
+}
+
+function printCodebase(label: string, scores: CodebaseScores): void {
+	console.log(describe(`${label} source`, scores.source));
+	console.log(describe(`${label} tests`, scores.tests));
+}
+
+function codebaseNow(): CodebaseScores {
+	const files = listFiles(repo)
+		.filter(isScored)
+		.flatMap((path) => {
+			try {
+				return [{ path, text: readFileSync(join(repo.root, path), "utf8") }];
+			} catch {
+				return [];
+			}
+		});
+	return scoreCodebase(files);
+}
+
+function codebaseAt(base: Revision): CodebaseScores {
+	const files = listFilesAt(repo, base)
+		.filter(isScored)
+		.map((path) => ({ path, text: readAt(repo, base, path) }));
+	return scoreCodebase(files);
+}
+
 const base = mergeBase(repo, ref);
 if (!base) {
 	console.error(
@@ -71,6 +110,8 @@ const problems = checkChanges(checked);
 report(problems);
 const below = belowThreshold();
 if (list) for (const file of below) console.log(`${file.score.toFixed(2)}  ${file.path}`);
+printCodebase("Codebase", codebaseNow());
+if (list) printCodebase(`Codebase at ${ref}`, codebaseAt(base));
 const summary = `${checked.length} changed file(s) checked against ${ref}; ${below.length} file(s) in the repo below ${THRESHOLD}.`;
 if (problems.length > 0) {
 	console.error(`\nCode health: ${problems.length} file(s) failed. ${summary}`);
