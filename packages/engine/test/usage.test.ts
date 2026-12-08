@@ -2,17 +2,11 @@ import { Overview, UsageSummary } from "@factory/contracts";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WorkflowEngine } from "../src/index.ts";
-import {
-	appRoleUrl,
-	currentStep,
-	decideCurrent,
-	draftReviewDefinition,
-	operator,
-	ownerClient,
-	uniqueKey,
-	waitFor,
-	worker,
-} from "./helpers.ts";
+import { startDraftReviewRun } from "./draft-review.ts";
+import { appRoleUrl, operator, worker } from "./helpers.ts";
+import { ownerClient } from "./owner-client.ts";
+import { currentStep, decideCurrent } from "./step-queries.ts";
+import { waitFor } from "./wait-for.ts";
 
 let engine: WorkflowEngine;
 let db: pg.Client;
@@ -33,13 +27,6 @@ afterAll(async () => {
 	await engine?.stop();
 	await db?.end();
 });
-
-async function startRun(name: string) {
-	const key = uniqueKey(name);
-	await engine.runs.registerDefinition(draftReviewDefinition(key), operator);
-	const { runId } = await engine.runs.start({ definitionKey: key }, operator);
-	return { runId, key };
-}
 
 async function enrol(name: string) {
 	const { code } = await engine.workers.createEnrolmentCode(operator);
@@ -76,7 +63,7 @@ const usage = (over: Record<string, unknown> = {}) => ({
 describe("usage summary", () => {
 	it("groups sessions by role, workflow and model and totals them", async () => {
 		const { workerId } = await enrol("usage");
-		const { runId, key } = await startRun("usage");
+		const { runId, key } = await startDraftReviewRun(engine, "usage");
 		const job = await lease(workerId, runId);
 		// A unique role and model keep this test independent of usage rows from other files.
 		const role = `role-${key}`;
@@ -120,7 +107,7 @@ describe("usage summary", () => {
 describe("overview", () => {
 	it("lists a running step with the worker that holds it", async () => {
 		const { workerId } = await enrol("overview-worker");
-		const { runId, key } = await startRun("running");
+		const { runId, key } = await startDraftReviewRun(engine, "running");
 		await lease(workerId, runId);
 
 		const overview = Overview.parse(await engine.usage.overview());
@@ -150,14 +137,14 @@ describe("overview", () => {
 		);
 		expect((await engine.usage.overview()).pendingApprovals).toBe(before + 1);
 
-		const { runId } = await startRun("failed");
+		const { runId } = await startDraftReviewRun(engine, "failed");
 		await engine.runs.cancel(runId, "not a failure", operator);
 		const failures = (await engine.usage.overview()).recentFailures;
 		expect(failures.find((r) => r.id === runId)).toBeUndefined();
 	});
 
 	it("does not list a rejected run as a failure (#111)", async () => {
-		const { runId } = await startRun("rejected");
+		const { runId } = await startDraftReviewRun(engine, "rejected");
 		await engine.runs.completeStep((await currentStep(db, runId)).id, { outcome: "done" }, worker);
 		await decideCurrent(engine, db, runId, "rejected");
 		expect((await engine.runs.get(runId)).run.status).toBe("rejected");
@@ -167,7 +154,7 @@ describe("overview", () => {
 
 	it("reports when the subscription is waiting out a usage limit", async () => {
 		const { workerId } = await enrol("pause");
-		const { runId } = await startRun("pause");
+		const { runId } = await startDraftReviewRun(engine, "pause");
 		const job = await lease(workerId, runId);
 		const resumeAt = new Date(clockMs + 90 * 60_000);
 		await engine.workers.finishJob(

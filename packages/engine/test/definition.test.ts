@@ -2,7 +2,7 @@ import { approvalKinds as contractApprovalKinds } from "@factory/contracts";
 import { approvalKinds as dbApprovalKinds } from "@factory/db";
 import { describe, expect, it } from "vitest";
 import { hashDefinition, parseDefinition } from "../src/index.ts";
-import { draftReviewDefinition } from "./helpers.ts";
+import { draftReviewDefinition } from "./draft-review.ts";
 
 const issues = (input: unknown) => {
 	try {

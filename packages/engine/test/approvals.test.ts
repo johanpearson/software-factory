@@ -8,20 +8,15 @@ import {
 	ForbiddenError,
 	WorkflowEngine,
 } from "../src/index.ts";
-import {
-	appRoleUrl,
-	currentStep,
-	draftReviewDefinition,
-	eventTypes,
-	operator,
-	ownerClient,
-	runRow,
-	uniqueKey,
-	worker,
-} from "./helpers.ts";
+import { draftReviewDefinition, uniqueKey } from "./draft-review.ts";
+import { eventTypes } from "./event-types.ts";
+import { appRoleUrl, operator, worker } from "./helpers.ts";
+import { ownerClient } from "./owner-client.ts";
+import { runRow } from "./run-row.ts";
+import { currentStep } from "./step-queries.ts";
 
-const sha = (c: string) => c.repeat(40);
-const hash = (c: string) => `sha256:${c}`;
+/** A file version: a full commit SHA and the content hash recorded for it. */
+const version = (c: string) => ({ commitSha: c.repeat(40), contentHash: `sha256:${c}` });
 
 // The "git" the resolver reads: tests change a file by editing this map.
 const files = new Map<string, { commitSha: string; contentHash: string }>();
@@ -68,24 +63,22 @@ async function runAtApproval() {
 }
 
 function request(repoFile: string, c = "a"): CreateApprovalRequest {
-	files.set(`repo:${repoFile}`, { commitSha: sha(c), contentHash: hash(c) });
+	files.set(`repo:${repoFile}`, version(c));
 	return {
 		kind: "merge",
 		risk: "medium",
 		requestedAction: "Merge the brief",
 		reason: "Ready",
 		riskNotes: [],
-		artefacts: [
-			{ type: "brief", repo: "repo", path: repoFile, commitSha: sha(c), contentHash: hash(c) },
-		],
+		artefacts: [{ type: "brief", repo: "repo", path: repoFile, ...version(c) }],
 	};
 }
 
-const auditRows = async (approvalId: string) =>
+const auditRows = async (approval: { id: string }) =>
 	(
 		await db.query<{ action: string; actor_type: string; actor_id: string }>(
 			"select action, actor_type, actor_id from audit_event where subject_type = 'approval' and subject_id = $1 order by id",
-			[approvalId],
+			[approval.id],
 		)
 	).rows;
 
@@ -103,7 +96,7 @@ describe("deciding an approval", () => {
 		});
 		expect(await runRow(db, runId)).toMatchObject({ status: "succeeded" });
 		expect(await eventTypes(db, runId)).toContain("approval.decided");
-		expect(await auditRows(approvalId)).toEqual([
+		expect(await auditRows({ id: approvalId })).toEqual([
 			{ action: "approval.decided", actor_type: "operator", actor_id: "operator" },
 		]);
 	});
@@ -210,7 +203,7 @@ describe("content binding", () => {
 
 	it("invalidates and re-requests when an artefact changed", async () => {
 		const created = await engine.approvals.create(request("changed.md", "a"), operator);
-		files.set("repo:changed.md", { commitSha: sha("b"), contentHash: hash("b") });
+		files.set("repo:changed.md", version("b"));
 
 		const result = await engine.approvals.decide(
 			created.id,
@@ -222,9 +215,9 @@ describe("content binding", () => {
 		expect(result.replacement).toMatchObject({
 			status: "pending",
 			requestedAction: created.requestedAction,
-			artefacts: [{ commitSha: sha("b"), contentHash: hash("b") }],
+			artefacts: [version("b")],
 		});
-		expect(await auditRows(created.id)).toMatchObject([
+		expect(await auditRows(created)).toMatchObject([
 			{ action: "approval.requested" },
 			{ action: "approval.invalidated" },
 		]);
@@ -242,16 +235,16 @@ describe("content binding", () => {
 		const { runId, approvalId } = await runAtApproval();
 		// Bind an artefact to the step's approval after the fact, as the engine will when
 		// steps start producing artefacts.
-		files.set("repo:gate.md", { commitSha: sha("a"), contentHash: hash("a") });
+		files.set("repo:gate.md", version("a"));
 		await db.query(
 			"insert into artefact (type, repo, path, commit_sha, content_hash) values ('brief','repo','gate.md',$1,$2)",
-			[sha("a"), hash("a")],
+			[version("a").commitSha, version("a").contentHash],
 		);
 		await db.query(
 			"insert into approval_artefact select $1, id from artefact where path = 'gate.md' and commit_sha = $2",
-			[approvalId, sha("a")],
+			[approvalId, version("a").commitSha],
 		);
-		files.set("repo:gate.md", { commitSha: sha("c"), contentHash: hash("c") });
+		files.set("repo:gate.md", version("c"));
 
 		const result = await engine.approvals.decide(
 			approvalId,
@@ -291,7 +284,7 @@ describe("creating and listing", () => {
 			kind: "merge",
 			artefacts: [{ repo: "repo", path: "new.md" }],
 		});
-		expect(await auditRows(created.id)).toEqual([
+		expect(await auditRows(created)).toEqual([
 			{ action: "approval.requested", actor_type: "worker", actor_id: "test-worker" },
 		]);
 	});

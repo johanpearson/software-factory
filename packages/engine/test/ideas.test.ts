@@ -7,7 +7,9 @@ import {
 	NotFoundError,
 	type WorkflowEngine,
 } from "../src/index.ts";
-import { draftReviewDefinition, operator, ownerClient, startEngine, worker } from "./helpers.ts";
+import { draftReviewDefinition } from "./draft-review.ts";
+import { operator, startEngine, worker } from "./helpers.ts";
+import { ownerClient } from "./owner-client.ts";
 
 let engine: WorkflowEngine;
 let owner: pg.Client;
