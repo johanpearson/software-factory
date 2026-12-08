@@ -166,6 +166,50 @@ ${run({ name: "b", last: "return [row.ownerId, row.name].join(',');" })}`;
 	});
 });
 
+describe("import declarations in the block search", () => {
+	// A list of plain imports has no logic to copy. It used to match itself shifted by a few
+	// lines, so a file was penalised for how many modules it uses (#165).
+	const imports = `import { LoginRequest, type SessionView } from "@factory/contracts";
+import type { DbHandle } from "@factory/db";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { type CredentialPolicy, checkCredentials } from "./credentials.ts";
+import { type ActiveSession, SessionStore } from "./sessions.ts";
+import { LoginThrottle } from "./throttle.ts";
+import { type Authenticate, type AuthModule, UnauthenticatedError } from "./types.ts";
+export { SESSION_COOKIE } from "./session-cookie.ts";
+export * from "./more.ts";`;
+	const options = `export interface Options {
+	handle: Pick<DbHandle, "db">;
+	passwordHash: string;
+	totpSecret: string;
+	sessions?: SessionStore;
+	throttle?: LoginThrottle;
+	now?: () => number;
+}`;
+	const blocks = (source: string) => duplicatesOf({ kind: "block", source, closeDuplicates: true });
+
+	it("does not report a list of imports and re-exports as a copy", () => {
+		expect(
+			blocks(`${imports}
+
+${options}`),
+		).toEqual([]);
+	});
+
+	it("still reports code copied after the imports", () => {
+		const twin = (name: string) => `async function ${name}(id) {
+			const row = await db.select({ id: t.id }).from(t).where(eq(t.id, id));
+			if (!row) throw new NotFoundError(id);
+			return row;
+		}`;
+		const source = `${imports}
+${twin("a")}
+${twin("b")}`;
+		const copies = analyse("x.ts", source, { closeDuplicates: true }).duplicates;
+		expect(copies.map((d) => d.name)).toEqual(["b"]);
+	});
+});
+
 describe("duplicated assertion blocks", () => {
 	it.each([
 		["with only literals changed", "expect(a).toBe(1); expect(b).toBe(2);", 2],
