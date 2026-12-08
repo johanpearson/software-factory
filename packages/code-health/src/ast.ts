@@ -69,17 +69,23 @@ const KEYED_TYPES = new Set(["Property", "MethodDefinition", "PropertyDefinition
  */
 export function referencedNames(root: Node, scope: { nested: boolean }): Set<string> {
 	const names = new Set<string>();
-	const isBoundary = scope.nested ? () => false : (node: Node) => node !== root && isFunction(node);
-	const visit = (node: Node): void => {
-		if (isBoundary(node)) return;
-		if (node.type === "Identifier") names.add(node.name as string);
-		for (const [key, value] of Object.entries(node)) {
-			if (NOT_CODE_KEYS.has(key) || namesAProperty(node, key)) continue;
-			for (const child of nodesIn(value)) visit(child);
-		}
-	};
-	visit(root);
+	collectNames(root, { names, skipFunctions: !scope.nested });
 	return names;
+}
+
+function collectNames(node: Node, into: { names: Set<string>; skipFunctions: boolean }): void {
+	if (node.type === "Identifier") into.names.add(node.name as string);
+	for (const child of codeChildren(node)) {
+		if (into.skipFunctions && isFunction(child)) continue;
+		collectNames(child, into);
+	}
+}
+
+/** Children that hold code: not types, and not names of properties. */
+function codeChildren(node: Node): Node[] {
+	return Object.entries(node).flatMap(([key, value]) =>
+		NOT_CODE_KEYS.has(key) || namesAProperty(node, key) ? [] : nodesIn(value),
+	);
 }
 
 /** `a.b` and `{ b: 1 }` name a property, not a variable. */

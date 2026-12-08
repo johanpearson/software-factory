@@ -14,6 +14,8 @@ const clean: FunctionMetrics = {
 	primitiveParams: 0,
 	cognitive: 1,
 	cyclomatic: 1,
+	cyclomaticTotal: 1,
+	insideNamed: false,
 	maxNesting: 0,
 	bumps: 0,
 	conditions: [],
@@ -43,7 +45,7 @@ describe("scoreFile", () => {
 	it("fires each function rule just past its limit, and not at it", () => {
 		const cases: [Partial<FunctionMetrics>, string][] = [
 			[{ cognitive: LIMITS.cognitive }, "complex-method"],
-			[{ cyclomatic: LIMITS.cyclomatic }, "cyclomatic-complexity"],
+			[{ cyclomaticTotal: LIMITS.cyclomatic }, "cyclomatic-complexity"],
 			[{ lines: LIMITS.functionLines }, "large-method"],
 			[{ maxNesting: LIMITS.nesting }, "deep-nesting"],
 			[{ params: LIMITS.params }, "excess-arguments"],

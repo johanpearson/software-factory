@@ -34,23 +34,27 @@ const NAMES = new Set(["Identifier", "PrivateIdentifier"]);
 
 /** The nodes' shape: their types, operators and the names not blanked. Never literal values. */
 function fingerprint(roots: Node[], { blank }: Pick<Shape<unknown>, "blank">) {
-	const parts: string[] = [];
-	let nodes = 0;
-	const keepsName = (isProperty: boolean) => isProperty || blank === "literals";
-	const visit = (current: Node, isProperty: boolean): void => {
-		nodes++;
-		parts.push(current.type);
-		if (typeof current.operator === "string") parts.push(current.operator);
-		if (NAMES.has(current.type) && keepsName(isProperty)) {
-			parts.push(current.name as string);
-		}
-		parts.push("(");
-		for (const [key, value] of Object.entries(current)) {
-			if (key === "parent") continue;
-			for (const child of nodesIn(value)) visit(child, isPropertyName(current, key));
-		}
-		parts.push(")");
-	};
-	for (const root of roots) visit(root, false);
-	return { key: parts.join(" "), nodes };
+	const print: Print = { parts: [], nodes: 0, keepsNames: blank === "literals" };
+	for (const root of roots) printNode(root, false, print);
+	return { key: print.parts.join(" "), nodes: print.nodes };
+}
+
+interface Print {
+	parts: string[];
+	nodes: number;
+	keepsNames: boolean;
+}
+
+function printNode(node: Node, isProperty: boolean, print: Print): void {
+	print.nodes++;
+	print.parts.push(node.type);
+	if (typeof node.operator === "string") print.parts.push(node.operator);
+	const keepsName = isProperty || print.keepsNames;
+	if (keepsName && NAMES.has(node.type)) print.parts.push(node.name as string);
+	print.parts.push("(");
+	for (const [key, value] of Object.entries(node)) {
+		if (key === "parent") continue;
+		for (const child of nodesIn(value)) printNode(child, isPropertyName(node, key), print);
+	}
+	print.parts.push(")");
 }

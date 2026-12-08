@@ -77,3 +77,20 @@ describe("duplicated assertion blocks", () => {
 		expect(assertionBlocks[1]?.copyOf).toBe(copyOf);
 	});
 });
+
+describe("cyclomatic complexity with nested functions", () => {
+	it("folds closures into the outermost named function, but not tests into describe", () => {
+		const { functions } = analyse(
+			"x.ts",
+			`function outer(a) { if (a) {} const inner = (b) => { if (b) {} while (b) {} }; return inner; }
+			describe("x", () => { if (a) {} it("y", () => { if (b) {} }); });`,
+		);
+		const measured = functions.map((f) => [f.name, f.cyclomaticTotal, f.insideNamed]);
+		expect(measured).toEqual([
+			["outer", 4, false],
+			["inner", 3, true],
+			['describe("x")', 2, false],
+			['describe("x") › it("y")', 2, false],
+		]);
+	});
+});

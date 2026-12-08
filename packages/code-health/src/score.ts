@@ -45,6 +45,11 @@ export const LIMITS = {
 	duplicateAssertions: 3,
 } as const;
 
+/** A declared or named function that no named function encloses: CodeScene's unit of measure. */
+function isOutermostNamed(fn: FunctionMetrics): boolean {
+	return fn.named && !fn.insideNamed;
+}
+
 /** A large file with many functions, built around at least one brain method. */
 function isBrainClass(metrics: FileMetrics): boolean {
 	const large =
@@ -76,11 +81,13 @@ const FUNCTION_RULES: Record<string, (fn: FunctionMetrics) => Hit> = {
 					message: `cognitive complexity ${fn.cognitive} (limit ${LIMITS.cognitive})`,
 				}
 			: undefined,
+	// A named function carries the complexity of the closures inside it, as in CodeScene, so the
+	// closures are not scored again. Callbacks such as describe(...) count only their own.
 	"cyclomatic-complexity": (fn) =>
-		fn.cyclomatic > LIMITS.cyclomatic
+		!fn.insideNamed && fn.cyclomaticTotal > LIMITS.cyclomatic
 			? {
-					penalty: 0.3 + 0.03 * (fn.cyclomatic - LIMITS.cyclomatic),
-					message: `cyclomatic complexity ${fn.cyclomatic} (limit ${LIMITS.cyclomatic})`,
+					penalty: 0.3 + 0.03 * (fn.cyclomaticTotal - LIMITS.cyclomatic),
+					message: `cyclomatic complexity ${fn.cyclomaticTotal}${fn.cyclomaticTotal > fn.cyclomatic ? " with its nested functions" : ""} (limit ${LIMITS.cyclomatic})`,
 				}
 			: undefined,
 	"large-method": (fn) => {
@@ -93,7 +100,7 @@ const FUNCTION_RULES: Record<string, (fn: FunctionMetrics) => Hit> = {
 		}
 		// A factory made of small closures is still one long function to read. Callbacks such as
 		// describe(...) are left out: their nested functions are the tests.
-		if (fn.named && fn.span > LIMITS.functionSpan) {
+		if (isOutermostNamed(fn) && fn.span > LIMITS.functionSpan) {
 			return {
 				penalty: 0.3,
 				message: `${fn.span} lines with its nested functions (limit ${LIMITS.functionSpan})`,

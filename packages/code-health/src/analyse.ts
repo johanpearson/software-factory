@@ -40,6 +40,13 @@ export interface FunctionMetrics {
 	primitiveParams: number;
 	cognitive: number;
 	cyclomatic: number;
+	/**
+	 * For an outermost named function, its cyclomatic complexity with its nested functions folded
+	 * in, as CodeScene measures it; for any other function, its own.
+	 */
+	cyclomaticTotal: number;
+	/** Nested inside a named function, which carries its complexity. */
+	insideNamed: boolean;
 	/** Deepest nesting of control structures; `else if` does not add a level. */
 	maxNesting: number;
 	/** Top-level statements of the body that nest control structures two or more deep. */
@@ -122,23 +129,44 @@ interface Found {
 
 function findFunctions(program: Node, lineOf: (offset: number) => number): Found[] {
 	const found: Found[] = [];
-	const visit = (node: Node, parent: Node | undefined, outer: string | undefined): void => {
-		let inside = outer;
+	const visit = (node: Node, at: Context): void => {
+		let next: Context = { ...at, parent: node };
 		if (isFunction(node)) {
-			const name = functionName(node, parent);
-			// An unnamed callback is reported under the function that contains it.
-			inside = name.named || !outer ? name.text : `${outer} › ${name.text}`;
-			found.push({
-				node,
-				ownName: name.named ? name.text : undefined,
-				uses: referencedNames(node.body as Node, { nested: false }),
-				metrics: { ...measureFunction(node, inside, lineOf), named: name.named },
-			});
+			const fn = foundFunction(node, at, lineOf);
+			found.push(fn);
+			if (at.root) at.root.metrics.cyclomaticTotal += fn.metrics.cyclomatic - 1;
+			const root = at.root ?? (fn.ownName === undefined ? undefined : fn);
+			next = { parent: node, outer: fn.metrics.name, root };
 		}
-		for (const child of children(node)) visit(child, node, inside);
+		for (const child of children(node)) visit(child, next);
 	};
-	visit(program, undefined, undefined);
+	visit(program, {});
 	return found;
+}
+
+/** Where the walk is: the parent node, the enclosing function's name, and the outermost named function. */
+interface Context {
+	parent?: Node;
+	outer?: string;
+	root?: Found | undefined;
+}
+
+function foundFunction(node: Node, at: Context, lineOf: (offset: number) => number): Found {
+	const name = functionName(node, at.parent);
+	// An unnamed callback is reported under the function that contains it.
+	const display = name.named || !at.outer ? name.text : `${at.outer} › ${name.text}`;
+	const metrics = measureFunction(node, display, lineOf);
+	return {
+		node,
+		ownName: name.named ? name.text : undefined,
+		uses: referencedNames(node.body as Node, { nested: false }),
+		metrics: {
+			...metrics,
+			named: name.named,
+			cyclomaticTotal: metrics.cyclomatic,
+			insideNamed: at.root !== undefined,
+		},
+	};
 }
 
 function callersOf(fn: Found, all: Found[]): number {
@@ -205,7 +233,7 @@ function measureFunction(
 	fn: Node,
 	name: string,
 	lineOf: (offset: number) => number,
-): Omit<FunctionMetrics, "callers" | "named"> {
+): Omit<FunctionMetrics, "callers" | "named" | "cyclomaticTotal" | "insideNamed"> {
 	const params = (fn.params as Node[]).map(unwrapParam);
 	const body = fn.body as Node;
 	let nestedLines = 0;
@@ -269,10 +297,21 @@ function isStringTyped(param: Node): boolean {
 	return annotatedType(param) === "TSStringKeyword";
 }
 
+/**
+ * Counted as CodeScene counts them, fitted on 19 functions it measured: `throw` and each `?.`
+ * chain add a path, `??` does not.
+ */
+const PATH_TYPES = new Set([
+	...LOOP_TYPES,
+	"IfStatement",
+	"ConditionalExpression",
+	"CatchClause",
+	"ThrowStatement",
+	"ChainExpression",
+]);
+
 function addsPath(node: Node): boolean {
-	if (node.type === "IfStatement" || node.type === "ConditionalExpression") return true;
-	if (node.type === "CatchClause" || LOOP_TYPES.has(node.type)) return true;
 	if (node.type === "SwitchCase") return node.test != null;
-	if (node.type === "LogicalExpression") return true;
-	return false;
+	if (node.type === "LogicalExpression") return node.operator !== "??";
+	return PATH_TYPES.has(node.type);
 }
