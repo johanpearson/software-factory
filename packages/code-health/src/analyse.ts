@@ -42,7 +42,7 @@ export interface FunctionMetrics {
 	cyclomatic: number;
 	/**
 	 * For an outermost named function, its cyclomatic complexity with its nested functions folded
-	 * in, as CodeScene measures it; for any other function, its own.
+	 * in; for any other function, its own.
 	 */
 	cyclomaticTotal: number;
 	/** Nested inside a named function, which carries its complexity. */
@@ -270,11 +270,11 @@ function similarFunctions({ found, lineOf }: DuplicateSearch): Located[] {
 }
 
 /**
- * Calibrated on `engine.ts` against the 33 functions CodeScene reports there (read from the
- * editor's diagnostics on 2026-12-08, #152). Comparing only the function's outline (its
- * parameters, return type and body) and its size band finds 16 of them, with 4 it does not list;
- * comparing one level deeper finds 9. With no size band, the outline alone found 23 but flagged
- * unrelated functions across the repo (`findDuplicates` "repeats" `lineIndex`).
+ * Calibrated on `engine.ts` against an external code-health tool's list of 33 duplicated
+ * functions there (2026-12-08, #152). Comparing only the function's outline (its parameters,
+ * return type and body) and its size band finds 16 of them, with 4 it does not list; comparing
+ * one level deeper finds 9. With no size band, the outline alone found 23 but flagged unrelated
+ * functions across the repo (`findDuplicates` "repeats" `lineIndex`).
  */
 const SIMILAR_MIN_LINES = 10;
 const SIMILAR_DEPTH = 1;
@@ -405,8 +405,8 @@ function isStringTyped(param: Node): boolean {
 }
 
 /**
- * Counted as CodeScene counts them, fitted on 19 functions it measured: `throw` and each `?.`
- * chain add a path, `??` does not.
+ * Fitted on 19 functions measured by an external tool: `throw` and each `?.` chain add a path,
+ * `??` does not.
  */
 const PATH_TYPES = new Set([
 	...LOOP_TYPES,

@@ -26,7 +26,7 @@ export const LIMITS = {
 	cyclomatic: 8,
 	functionLines: 50,
 	functionLinesHeavy: 80,
-	/** A named function with its nested functions included, as CodeScene measures it. */
+	/** A named function with its nested functions included. */
 	functionSpan: 70,
 	nesting: 3,
 	params: 4,
@@ -52,7 +52,7 @@ export const LIMITS = {
 	duplicateAssertions: 3,
 } as const;
 
-/** A declared or named function that no named function encloses: CodeScene's unit of measure. */
+/** A declared or named function that no named function encloses, the unit complexity is measured on. */
 function isOutermostNamed(fn: FunctionMetrics): boolean {
 	return fn.named && !fn.insideNamed;
 }
@@ -88,7 +88,7 @@ const FUNCTION_RULES: Record<string, (fn: FunctionMetrics) => Hit> = {
 					message: `cognitive complexity ${fn.cognitive} (limit ${LIMITS.cognitive})`,
 				}
 			: undefined,
-	// A named function carries the complexity of the closures inside it, as in CodeScene, so the
+	// A named function carries the complexity of the closures inside it, so the
 	// closures are not scored again. Callbacks such as describe(...) count only their own.
 	"cyclomatic-complexity": (fn) =>
 		!fn.insideNamed && fn.cyclomaticTotal > LIMITS.cyclomatic
