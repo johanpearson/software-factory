@@ -7,7 +7,7 @@ import {
 	isChanged,
 } from "./approval-types.ts";
 import { viewOf } from "./approval-view.ts";
-import { bindArtefacts } from "./approvals.ts";
+import { bindArtefacts } from "./artefact-binding.ts";
 import { audit } from "./audit.ts";
 import type { Tx } from "./context.ts";
 import { event } from "./run-event.ts";

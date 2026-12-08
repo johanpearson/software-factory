@@ -4,10 +4,10 @@
 
 import { workflowRun } from "@factory/db";
 import { eq } from "drizzle-orm";
-import { ForbiddenError } from "./approvals.ts";
 import { closeStepRun } from "./close-step.ts";
 import type { CommandResult, EngineContext, Tx } from "./context.ts";
 import { enterStep } from "./enter-step.ts";
+import { ForbiddenError } from "./forbidden-error.ts";
 import { type Decision, decide, type EngineEvent } from "./reducer.ts";
 import { event } from "./run-event.ts";
 import { type LockedRun, lockRun } from "./run-state.ts";

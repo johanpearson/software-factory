@@ -3,7 +3,7 @@
 // Codes and tokens are 256-bit random values, so a plain SHA-256 is enough to store them: there
 // is nothing to brute-force, unlike a password. The raw value is shown once and never stored.
 import { createHash, randomBytes } from "node:crypto";
-import type { WorkerCapabilities, WorkerView } from "@factory/contracts";
+import type { WorkerCapabilities } from "@factory/contracts";
 import { WORKER_TOKEN_PREFIX } from "@factory/contracts";
 import { type schema, worker, workerEnrolment } from "@factory/db";
 import { and, eq, gt, isNull } from "drizzle-orm";
@@ -78,16 +78,4 @@ export async function workerForToken(db: Db, token: string): Promise<{ id: strin
 		.from(worker)
 		.where(and(eq(worker.tokenHash, hashSecret(token)), isNull(worker.revokedAt)));
 	return row ?? null;
-}
-
-export async function listWorkerViews(db: Db): Promise<WorkerView[]> {
-	const rows = await db.select().from(worker).orderBy(worker.enrolledAt);
-	return rows.map((w) => ({
-		id: w.id,
-		name: w.name,
-		capabilities: w.capabilities as Record<string, unknown>,
-		enrolledAt: w.enrolledAt.toISOString(),
-		lastHeartbeatAt: w.lastHeartbeatAt?.toISOString() ?? null,
-		revokedAt: w.revokedAt?.toISOString() ?? null,
-	}));
 }

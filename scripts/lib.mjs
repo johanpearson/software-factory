@@ -4,12 +4,10 @@
 // runs commands without this checkout's Windows tools and credentials.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const root = fileURLToPath(new URL("..", import.meta.url));
-export const wslDistro = process.env.FACTORY_WSL_DISTRO ?? "Ubuntu-22.04";
 
 /** Runs a fixed command line through the shell, so `pnpm` (a .cmd on Windows) resolves. */
 export function sh(commandLine, { quiet = false } = {}) {
@@ -35,15 +33,3 @@ export function envValue(name) {
 		.at(-1);
 	return line?.slice(prefix.length).replace(/^["']|["']$/g, "");
 }
-
-/** True if a file exists in the WSL home, where the worker keeps its enrolment. */
-export function wslHomeHas(relativePath) {
-	const result = spawnSync(
-		"wsl.exe",
-		["-d", wslDistro, "--", "sh", "-c", `test -f "$HOME/${relativePath}"`],
-		{ stdio: "ignore" },
-	);
-	return result.status === 0;
-}
-
-export const homeHas = (relativePath) => existsSync(join(homedir(), relativePath));

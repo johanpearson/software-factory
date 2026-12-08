@@ -8,8 +8,8 @@
 import { QUEUE_SCHEMA } from "@factory/db";
 import pg from "pg";
 import { PgBoss } from "pg-boss";
-import type { ArtefactReader, ArtefactResolver } from "./approvals.ts";
 import { ApprovalsApi } from "./approvals-api.ts";
+import type { ArtefactReader, ArtefactResolver } from "./artefact-hosts.ts";
 import {
 	AGENT_TASK_QUEUE,
 	DEADLINE_QUEUE,

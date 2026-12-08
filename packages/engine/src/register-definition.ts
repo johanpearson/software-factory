@@ -3,7 +3,8 @@ import { workflowDefinition } from "@factory/db";
 import { and, eq } from "drizzle-orm";
 import { audit } from "./audit.ts";
 import type { Actor, Db } from "./context.ts";
-import { hashDefinition, parseDefinition } from "./definition.ts";
+import { parseDefinition } from "./definition.ts";
+import { hashDefinition } from "./definition-hash.ts";
 import { DefinitionConflictError } from "./errors.ts";
 
 interface StoredDefinition {

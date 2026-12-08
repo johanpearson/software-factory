@@ -1,7 +1,7 @@
 import type { ApprovalView, BoundArtefact, DecideApprovalRequest } from "@factory/contracts";
 import type { approval } from "@factory/db";
+import type { assessmentToApply } from "./assessment-to-apply.ts";
 import type { Actor } from "./context.ts";
-import type { assessmentToApply } from "./ideas.ts";
 
 export type DecisionResult =
 	| { result: "decided"; approval: ApprovalView }

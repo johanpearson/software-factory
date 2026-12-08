@@ -7,11 +7,11 @@
 
 import type { DecideApprovalRequest } from "@factory/contracts";
 import { type DecisionResult, isChanged } from "./approval-types.ts";
-import { ForbiddenError } from "./approvals.ts";
+import { assessmentToApply } from "./assessment-to-apply.ts";
 import type { Actor, EngineContext } from "./context.ts";
 import { currentArtefacts } from "./current-artefacts.ts";
 import { decideInTransaction } from "./decide-in-transaction.ts";
-import { assessmentToApply } from "./ideas.ts";
+import { ForbiddenError } from "./forbidden-error.ts";
 import { transaction } from "./unit-of-work.ts";
 
 /**

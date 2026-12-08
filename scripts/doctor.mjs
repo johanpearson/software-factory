@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Read-only checks for the local setup. Changes nothing. Exits 1 if a required check fails.
 // Run it with `pnpm run doctor` (plain `pnpm doctor` is a pnpm built-in that prints nothing).
-import { envLines, envValue, homeHas, sh, wslHomeHas } from "./lib.mjs";
+import { fileInAnyHome } from "./home-files.mjs";
+import { envLines, envValue, sh } from "./lib.mjs";
 
 let failed = false;
 const ok = (message) => console.log(`  ok    ${message}`);
@@ -43,7 +44,7 @@ else bad(`set in this shell: ${overrides.join(",")}`);
 // The worker runs in WSL, so its enrolment file is in the WSL home. Check this home as well, for
 // a worker started elsewhere.
 const enrolment = ".factory/worker.env";
-if (homeHas(enrolment) || wslHomeHas(enrolment)) ok("worker is enrolled");
+if (fileInAnyHome(enrolment)) ok("worker is enrolled");
 else todo("worker not enrolled (pnpm --filter @factory/api worker:code, then enrol in WSL)");
 
 if (envValue("GITHUB_TOKEN")) ok("GITHUB_TOKEN set");

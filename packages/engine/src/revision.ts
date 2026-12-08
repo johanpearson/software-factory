@@ -1,7 +1,7 @@
 import { approval, runEvent, type schema } from "@factory/db";
 import { and, asc, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
-import { boundArtefacts } from "./approvals.ts";
+import { boundArtefacts } from "./artefact-queries.ts";
 
 type Db = NodePgDatabase<typeof schema>;
 

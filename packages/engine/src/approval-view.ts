@@ -1,7 +1,7 @@
 import type { ApprovalView } from "@factory/contracts";
 import { approval } from "@factory/db";
 import { eq } from "drizzle-orm";
-import { loadApprovals } from "./approvals.ts";
+import { loadApprovals } from "./approval-loading.ts";
 import type { Tx } from "./context.ts";
 
 export async function viewOf(tx: Tx, approvalId: string): Promise<ApprovalView> {

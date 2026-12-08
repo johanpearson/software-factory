@@ -10,8 +10,8 @@ import type {
 import { approval } from "@factory/db";
 import { eq } from "drizzle-orm";
 import { decideApproval } from "./approval-decision.ts";
+import { loadApprovals } from "./approval-loading.ts";
 import type { DecisionResult } from "./approval-types.ts";
-import { loadApprovals } from "./approvals.ts";
 import type { Actor, EngineContext, StepHolder } from "./context.ts";
 import { createApproval } from "./create-approval.ts";
 import { NotFoundError } from "./errors.ts";

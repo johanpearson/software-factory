@@ -6,7 +6,7 @@ import type { actorTypes, schema } from "@factory/db";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type pg from "pg";
 import type { ConnectionOptions, PgBoss } from "pg-boss";
-import type { ArtefactReader, ArtefactResolver } from "./approvals.ts";
+import type { ArtefactReader, ArtefactResolver } from "./artefact-hosts.ts";
 
 export type Db = NodePgDatabase<typeof schema>;
 
