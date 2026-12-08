@@ -6,7 +6,7 @@ import { checkPushToken } from "./github-token-check.ts";
 import { createGitPublisher } from "./runtime/publish-artefacts.ts";
 import { createPullRequestOpener } from "./runtime/pull-request.ts";
 import { loadRoles } from "./runtime/role-files.ts";
-import { runJob } from "./runtime/run-job.ts";
+import { type RunJobDeps, runJob } from "./runtime/run-job.ts";
 import { assertSubscriptionEnvironment } from "./subscription-guard.ts";
 
 // One redactor for the resolver and the logger: the token cannot reach a log line unmasked.
@@ -16,6 +16,78 @@ const log = createLogger({ name: "worker", redactor });
 
 const LEASE_WAIT_SECONDS = 20;
 const MAX_BACKOFF_MS = 30_000;
+
+type WorkerConfig = ReturnType<typeof Config.parse>;
+type WorkerApi = ReturnType<typeof createWorkerApi>;
+
+/**
+ * The publisher for steps that declare artefacts. Without both the repository and the push token
+ * those steps fail clearly instead of leaving the operator to read the branch by hand.
+ */
+async function buildPublisher(config: WorkerConfig) {
+	const repo = config.FACTORY_INCUBATOR_REPO;
+	const token = await secrets.find("FACTORY_WORKER_GITHUB_TOKEN");
+	if (!repo || !token) {
+		log.warn(
+			"FACTORY_INCUBATOR_REPO or FACTORY_WORKER_GITHUB_TOKEN is not set; artefact steps will fail",
+		);
+		return undefined;
+	}
+	// A token GitHub will not accept never recovers, so stop now, as for a revoked API token.
+	const check = await checkPushToken({ repo, token });
+	if (check.ok === false) throw new Error(check.problem);
+	if (check.ok === "unknown") {
+		log.warn({ reason: check.reason }, "could not check the GitHub push token; continuing");
+	}
+	const redact = (text: string) => redactor.redact(text);
+	return createGitPublisher({
+		repo,
+		token,
+		redact,
+		openPullRequest: createPullRequestOpener({ repo, token, redact }),
+	});
+}
+
+function stopOnSignal(): AbortController {
+	const stop = new AbortController();
+	for (const signal of ["SIGINT", "SIGTERM"] as const) {
+		process.once(signal, () => {
+			log.info({ signal }, "stopping after the current job");
+			stop.abort();
+		});
+	}
+	return stop;
+}
+
+/** A revoked token will never recover; the rest is the API being away or restarting. */
+function assertRetryable(err: unknown): void {
+	if (err instanceof ApiError && err.status === 401) {
+		throw new Error("the API rejected the worker token; enrol again");
+	}
+}
+
+/** One job at a time: sessions share the operator's Pro limits (02 §6). */
+async function leaseLoop(stop: AbortController, api: WorkerApi, deps: Omit<RunJobDeps, "api">) {
+	let backoffMs = 1000;
+	while (!stop.signal.aborted) {
+		try {
+			const { job } = await api.lease(LEASE_WAIT_SECONDS, stop.signal);
+			backoffMs = 1000;
+			if (!job) continue;
+			log.info(
+				{ stepRunId: job.stepRunId, stepKey: job.stepKey, attempt: job.attempt },
+				"leased job",
+			);
+			await runJob(job, { api, ...deps });
+		} catch (err) {
+			if (stop.signal.aborted) break;
+			assertRetryable(err);
+			log.warn({ err, retryInMs: backoffMs }, "lease failed");
+			await new Promise((resolve) => setTimeout(resolve, backoffMs));
+			backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
+		}
+	}
+}
 
 async function main(): Promise<void> {
 	assertSubscriptionEnvironment(process.env);
@@ -27,80 +99,22 @@ async function main(): Promise<void> {
 		// Issued once by POST /worker/enrol (docs/operations/worker-protocol.md).
 		token: reveal(await secrets.require("FACTORY_WORKER_TOKEN")),
 	});
-
-	// Without both the repository and the push token, steps that declare artefacts fail clearly
-	// instead of leaving the operator to read the branch by hand.
-	const pushToken = await secrets.find("FACTORY_WORKER_GITHUB_TOKEN");
-	if (config.FACTORY_INCUBATOR_REPO && pushToken) {
-		// A token GitHub will not accept never recovers, so stop now, as for a revoked API token.
-		const check = await checkPushToken({ repo: config.FACTORY_INCUBATOR_REPO, token: pushToken });
-		if (check.ok === false) throw new Error(check.problem);
-		if (check.ok === "unknown") {
-			log.warn({ reason: check.reason }, "could not check the GitHub push token; continuing");
-		}
-	}
-	const publisher =
-		config.FACTORY_INCUBATOR_REPO && pushToken
-			? createGitPublisher({
-					repo: config.FACTORY_INCUBATOR_REPO,
-					token: pushToken,
-					redact: (text) => redactor.redact(text),
-					openPullRequest: createPullRequestOpener({
-						repo: config.FACTORY_INCUBATOR_REPO,
-						token: pushToken,
-						redact: (text) => redactor.redact(text),
-					}),
-				})
-			: undefined;
-	if (!publisher) {
-		log.warn(
-			"FACTORY_INCUBATOR_REPO or FACTORY_WORKER_GITHUB_TOKEN is not set; artefact steps will fail",
-		);
-	}
-
-	const stop = new AbortController();
-	for (const signal of ["SIGINT", "SIGTERM"] as const) {
-		process.once(signal, () => {
-			log.info({ signal }, "stopping after the current job");
-			stop.abort();
-		});
-	}
+	const publisher = await buildPublisher(config);
+	const stop = stopOnSignal();
 
 	log.info(
 		{ api: config.FACTORY_API_URL, workspaces: config.FACTORY_WORKSPACES_DIR },
 		"worker started",
 	);
-	let backoffMs = 1000;
-	// One job at a time: sessions share the operator's Pro limits (02 §6).
-	while (!stop.signal.aborted) {
-		try {
-			const { job } = await api.lease(LEASE_WAIT_SECONDS, stop.signal);
-			backoffMs = 1000;
-			if (!job) continue;
-			log.info(
-				{ stepRunId: job.stepRunId, stepKey: job.stepKey, attempt: job.attempt },
-				"leased job",
-			);
-			await runJob(job, {
-				api,
-				roles,
-				startSession: ({ prompt, options }) => query({ prompt, options }),
-				workerEnv: process.env,
-				repoDir: config.FACTORY_REPO_DIR,
-				workspacesRoot: config.FACTORY_WORKSPACES_DIR,
-				log,
-				publisher,
-			});
-		} catch (err) {
-			if (stop.signal.aborted) break;
-			// A revoked token will never recover; the rest is the API being away or restarting.
-			if (err instanceof ApiError && err.status === 401)
-				throw new Error("the API rejected the worker token; enrol again");
-			log.warn({ err, retryInMs: backoffMs }, "lease failed");
-			await new Promise((resolve) => setTimeout(resolve, backoffMs));
-			backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
-		}
-	}
+	await leaseLoop(stop, api, {
+		roles,
+		startSession: ({ prompt, options }) => query({ prompt, options }),
+		workerEnv: process.env,
+		repoDir: config.FACTORY_REPO_DIR,
+		workspacesRoot: config.FACTORY_WORKSPACES_DIR,
+		log,
+		publisher,
+	});
 	log.info("worker stopped");
 }
 

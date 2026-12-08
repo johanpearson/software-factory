@@ -1,65 +1,84 @@
-import { readdirSync } from "node:fs";
-import { posix } from "node:path";
-import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
 	AgentTaskStep,
 	expandStep,
 	type JobLease,
 	type JobResult,
-	type ProducedArtefact,
 	StepVariableError,
 } from "@factory/contracts";
 import type { Logger } from "@factory/secrets";
-import { LeaseLostError, type WorkerApi } from "../api-client.ts";
-import { createApprovalGate } from "./approval-gate.ts";
-import { checkArtefacts } from "./artefact-checks.ts";
+import { LeaseLostError } from "../api-client.ts";
 import { EventSink } from "./event-sink.ts";
 import { ToolPolicyError } from "./init-tools.ts";
-import { foundArtefacts, missingArtefacts } from "./produces.ts";
-import { buildPrompt, pickOutcome } from "./prompt.ts";
+import { missingArtefacts } from "./produces.ts";
 import type { ArtefactPublisher } from "./publish-artefacts.ts";
-import { toResumeAt } from "./resume-at.ts";
+import { publishStep } from "./publish-step.ts";
 import type { RoleRegistry } from "./role-files.ts";
-import { runSession, type SessionOutcome } from "./run-session.ts";
-import { buildSessionOptions } from "./session-options.ts";
+import { type AgentDeps, type AgentWork, type ExpandedStep, runAgent } from "./run-agent.ts";
+import { failed, toResult } from "./session-result.ts";
 import { TOOL_PROFILES } from "./tool-profiles.ts";
 import { ensureWorktree } from "./worktree.ts";
 
-export interface RunJobDeps {
-	api: WorkerApi;
+export interface RunJobDeps extends AgentDeps {
 	/** Loaded from `ai/roles/` at startup. */
 	roles: RoleRegistry;
-	/** The SDK's `query()`, injected so tests need no real session. */
-	startSession(input: { prompt: string; options: Options }): AsyncIterable<SDKMessage>;
-	workerEnv: NodeJS.ProcessEnv;
 	repoDir: string;
-	workspacesRoot: string;
 	log: Logger;
 	/** Overridable for tests. */
 	prepareWorktree?: typeof ensureWorktree;
-	listWorkspaces?: (root: string) => string[];
 	/**
 	 * Commits and pushes the files a step declared. A step with `produces` and no publisher
 	 * fails, because an approval could not bind to anything.
 	 */
 	publisher?: ArtefactPublisher;
-	approvalPollMs?: number;
-	maxTurns?: number;
 }
 
-const listDirs = (root: string) => {
-	try {
-		return readdirSync(root).map((name) => posix.join(root, name));
-	} catch {
-		return [];
-	}
-};
+/** What the heartbeat learned while the session runs. */
+interface JobControl {
+	abort: AbortController;
+	cancelled: boolean;
+	leaseLost: boolean;
+}
 
-const failed = (error: string, retryable: boolean): JobResult => ({
-	status: "failed",
-	error: error.slice(0, 4000),
-	retryable,
-});
+/** The pieces of one run that every stage of `execute` shares. */
+interface RunHandles {
+	control: JobControl;
+	sink: EventSink;
+	log: Logger;
+}
+
+/** Beats until cleared; a cancel request or a lost lease stops the session through `abort`. */
+function startHeartbeat(lease: JobLease, deps: RunJobDeps, run: RunHandles) {
+	const { control, log } = run;
+	return setInterval(
+		async () => {
+			try {
+				const { cancelRequested } = await deps.api.heartbeat(lease.stepRunId);
+				if (cancelRequested) {
+					control.cancelled = true;
+					control.abort.abort();
+				}
+			} catch (err) {
+				if (!(err instanceof LeaseLostError))
+					return log.warn({ err }, "heartbeat failed; will retry");
+				control.leaseLost = true;
+				control.abort.abort();
+			}
+		},
+		Math.max(1000, (lease.leaseSeconds * 1000) / 3),
+	);
+}
+
+/** A thrown error becomes a result; a cancel that raced it wins, and a policy breach never retries. */
+function resultFromError(err: unknown, run: RunHandles): JobResult {
+	const { control, log } = run;
+	if (err instanceof LeaseLostError) control.leaseLost = true;
+	else log.error({ err }, "job failed");
+	if (control.cancelled) return { status: "cancelled" };
+	return failed(
+		err instanceof Error ? err.message : String(err),
+		!(err instanceof ToolPolicyError),
+	);
+}
 
 /**
  * Runs one leased job to a result and reports it. It never throws for job-level problems: those
@@ -68,47 +87,23 @@ const failed = (error: string, retryable: boolean): JobResult => ({
  */
 export async function runJob(lease: JobLease, deps: RunJobDeps): Promise<void> {
 	const log = deps.log.child({ stepRunId: lease.stepRunId, runId: lease.runId });
-	const abort = new AbortController();
-	let leaseLost = false;
-	let cancelled = false;
+	const control: JobControl = { abort: new AbortController(), cancelled: false, leaseLost: false };
 	const sink = new EventSink((events) => deps.api.postEvents(lease.stepRunId, events));
-
-	const beat = setInterval(
-		async () => {
-			try {
-				const { cancelRequested } = await deps.api.heartbeat(lease.stepRunId);
-				if (cancelRequested) {
-					cancelled = true;
-					abort.abort();
-				}
-			} catch (err) {
-				if (err instanceof LeaseLostError) {
-					leaseLost = true;
-					abort.abort();
-				} else {
-					log.warn({ err }, "heartbeat failed; will retry");
-				}
-			}
-		},
-		Math.max(1000, (lease.leaseSeconds * 1000) / 3),
-	);
+	const run: RunHandles = { control, sink, log };
+	const beat = startHeartbeat(lease, deps, run);
 
 	let result: JobResult;
 	try {
-		result = await execute(lease, deps, abort, sink, log);
-		if (cancelled) result = { status: "cancelled" };
+		result = await execute(lease, deps, run);
+		if (control.cancelled) result = { status: "cancelled" };
 		await sink.flush();
 	} catch (err) {
-		if (err instanceof LeaseLostError) leaseLost = true;
-		else log.error({ err }, "job failed");
-		result = cancelled
-			? { status: "cancelled" }
-			: failed(err instanceof Error ? err.message : String(err), !(err instanceof ToolPolicyError));
+		result = resultFromError(err, run);
 	} finally {
 		clearInterval(beat);
 	}
 
-	if (leaseLost) {
+	if (control.leaseLost) {
 		log.warn("lease lost; dropping the result");
 		return;
 	}
@@ -120,145 +115,45 @@ export async function runJob(lease: JobLease, deps: RunJobDeps): Promise<void> {
 	}
 }
 
-async function execute(
+/** Everything that can be decided from the lease alone, before a worktree is made. */
+function prepare(
 	lease: JobLease,
 	deps: RunJobDeps,
-	abort: AbortController,
-	sink: EventSink,
-	log: Logger,
-): Promise<JobResult> {
+): Omit<AgentWork, "worktree"> | { result: JobResult } {
 	const parsed = AgentTaskStep.safeParse(lease.step);
-	if (!parsed.success) return failed("the leased step is not a valid agent_task", false);
+	if (!parsed.success)
+		return { result: failed("the leased step is not a valid agent_task", false) };
 	// From here on only the expanded step is used, so the prompt, the file check, the commit and
 	// the pre-approved write rule all see the same paths.
-	let step: ReturnType<typeof AgentTaskStep.parse>;
+	let step: ExpandedStep;
 	try {
 		step = expandStep(parsed.data, lease.runContext);
 	} catch (err) {
 		// The context does not change on a retry.
-		if (err instanceof StepVariableError) return failed(err.message, false);
+		if (err instanceof StepVariableError) return { result: failed(err.message, false) };
 		throw err;
 	}
 	const setup = deps.roles.setupFor(step.role);
-	if (!setup) return failed(`no tool profile is defined for role "${step.role}"`, false);
-	const profile = TOOL_PROFILES[setup.profile];
+	if (!setup)
+		return { result: failed(`no tool profile is defined for role "${step.role}"`, false) };
+	return { step, setup, profile: TOOL_PROFILES[setup.profile] };
+}
+
+async function execute(lease: JobLease, deps: RunJobDeps, run: RunHandles): Promise<JobResult> {
+	const prepared = prepare(lease, deps);
+	if ("result" in prepared) return prepared.result;
+	const { step } = prepared;
 
 	const worktree = await (deps.prepareWorktree ?? ensureWorktree)({
 		repoDir: deps.repoDir,
 		workspacesRoot: deps.workspacesRoot,
 		runId: lease.runId,
 	});
-	const others = (deps.listWorkspaces ?? listDirs)(deps.workspacesRoot).filter(
-		(p) => p !== worktree.path,
-	);
-
-	const options = buildSessionOptions({
-		profile,
-		runId: lease.runId,
-		declaredPaths: step.produces.map((p) => p.path),
-		cwd: worktree.path,
-		workerEnv: deps.workerEnv,
-		otherPaths: others,
-		model: setup.model,
-		rolePrompt: setup.prompt,
-		maxTurns: deps.maxTurns ?? 40,
-		canUseTool: createApprovalGate({
-			api: deps.api,
-			stepRunId: lease.stepRunId,
-			pollMs: deps.approvalPollMs,
-		}),
-		signal: abort.signal,
-	});
-
-	const outcome = await runSession({
-		stream: deps.startSession({ prompt: buildPrompt(step, lease.runContext), options }),
-		profile,
-		role: step.role,
-		emit: (event) => sink.push(event),
-		onInit: ({ tools, missing }) => {
-			log.info({ tools }, "session tools");
-			if (missing.length > 0) log.warn({ missing }, "session lacks tools its profile grants");
-		},
-	});
+	const agentRun = { signal: run.control.abort.signal, sink: run.sink, log: run.log };
+	const outcome = await runAgent(lease, deps, { ...prepared, worktree }, agentRun);
 	const result = toResult(outcome, step.outcomes, () =>
 		missingArtefacts(worktree.path, step.produces),
 	);
 	if (result.status !== "completed" || step.produces.length === 0) return result;
-
-	const defects = checkArtefacts(worktree.path, foundArtefacts(worktree.path, step.produces));
-	if (defects.length > 0) return failed(`an artefact is not valid: ${defects.join("; ")}`, true);
-
-	// The agent's claim passed the file check; now the worker commits the evidence.
-	if (!deps.publisher) {
-		return failed("the step declares artefacts but this worker has no incubator configured", false);
-	}
-	try {
-		const published = await deps.publisher.publish({
-			worktree: worktree.path,
-			branch: worktree.branch,
-			runId: lease.runId,
-			stepKey: lease.stepKey,
-			produces: step.produces,
-		});
-		if (published.leftOut.length > 0) {
-			log.warn(
-				{ leftOut: published.leftOut },
-				"files outside the declared paths were not committed",
-			);
-		}
-		if (published.pullRequestError) {
-			// The document is pushed and recorded, so this is not worth failing the step for.
-			log.warn({ reason: published.pullRequestError }, "could not open the pull request");
-		}
-		return {
-			...result,
-			artefacts: published.artefacts,
-			output: {
-				...(result.output as Record<string, unknown>),
-				...(published.pullRequestUrl ? { pullRequestUrl: published.pullRequestUrl } : {}),
-			},
-		};
-	} catch (err) {
-		// Usually the network or GitHub; the files are still in the worktree for the retry.
-		return failed(
-			`could not publish the artefacts: ${err instanceof Error ? err.message : String(err)}`,
-			true,
-		);
-	}
-}
-
-function toResult(
-	outcome: SessionOutcome,
-	outcomes: readonly string[],
-	findMissing: () => ProducedArtefact[],
-): JobResult {
-	switch (outcome.kind) {
-		case "completed": {
-			// The agent's final message is a claim; the files are the evidence (Phase 1a demo, #42).
-			const missing = findMissing();
-			if (missing.length > 0) {
-				const list = missing.map((m) => `${m.type} at ${m.path}`).join(", ");
-				return failed(`the step ended without producing: ${list}`, true);
-			}
-			const picked = pickOutcome(outcomes, outcome.result);
-			if (!picked) {
-				// A retry would hit the same ambiguity, so do not spend one.
-				return failed(`the agent did not end with an OUTCOME line (${outcomes.join(", ")})`, false);
-			}
-			return {
-				status: "completed",
-				outcome: picked,
-				output: { result: outcome.result },
-				artefacts: [],
-			};
-		}
-		case "usage_limit":
-			return {
-				status: "paused",
-				reason: "Subscription usage limit reached",
-				resumeAt: toResumeAt(outcome.resetsAt),
-			};
-		case "failed":
-			return failed(outcome.error, true);
-	}
+	return publishStep({ lease, publisher: deps.publisher, step, worktree, result }, run.log);
 }
