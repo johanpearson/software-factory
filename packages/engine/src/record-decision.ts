@@ -1,0 +1,70 @@
+import { approval } from "@factory/db";
+import { eq } from "drizzle-orm";
+import type { ApprovalRow, Decision, DecisionResult } from "./approval-types.ts";
+import { viewOf } from "./approval-view.ts";
+import { applyAssessmentOutcome } from "./assessment-outcome.ts";
+import { audit } from "./audit.ts";
+import type { EngineContext, Tx } from "./context.ts";
+import { event } from "./run-event.ts";
+import { applyStepEvent } from "./step-events.ts";
+
+async function resumeStep(
+	ctx: EngineContext,
+	tx: Tx,
+	stepRunId: string,
+	decision: Decision,
+): Promise<void> {
+	const resumed = await applyStepEvent(ctx, tx, {
+		stepRunId,
+		actor: decision.actor,
+		event: { type: "step_completed", stepRunId, outcome: decision.input.decision },
+		decidesApproval: true,
+	});
+	// A pending approval always belongs to the live step (cancel withdraws it), so
+	// not resuming means state is inconsistent: roll the decision back.
+	if (!resumed.applied) {
+		throw new Error(`approval ${decision.approvalId} could not resume its run`);
+	}
+}
+
+/** Writes the decision, copies an assessment's outcome to its idea, and resumes the step. */
+export async function recordDecision(
+	ctx: EngineContext,
+	tx: Tx,
+	row: ApprovalRow,
+	decision: Decision,
+): Promise<DecisionResult> {
+	const { db } = tx;
+	const { approvalId, input, actor } = decision;
+	const now = new Date();
+	await db
+		.update(approval)
+		.set({
+			status: input.decision,
+			decisionReason: input.reason,
+			approver: actor.id,
+			decidedAt: now,
+		})
+		.where(eq(approval.id, approvalId));
+	await audit(db, actor, {
+		action: "approval.decided",
+		subjectType: "approval",
+		subjectId: approvalId,
+		data: { decision: input.decision, reason: input.reason, runId: row.runId },
+	});
+	if (row.runId) {
+		await event(db, {
+			runId: row.runId,
+			stepRunId: row.stepRunId,
+			type: "approval.decided",
+			payload: { approvalId, decision: input.decision },
+		});
+		if (decision.assessment) {
+			const { assessment } = decision;
+			const outcome = { runId: row.runId, approvalId, decision: input.decision, assessment, now };
+			await applyAssessmentOutcome(db, outcome, actor);
+		}
+	}
+	if (row.stepRunId) await resumeStep(ctx, tx, row.stepRunId, decision);
+	return { result: "decided", approval: await viewOf(tx, approvalId) };
+}
