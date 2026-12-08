@@ -82,7 +82,8 @@ export async function runAgent(
 	});
 }
 
-const listDirs = (root: string) => {
+/** The directories under `root`, or none when it does not exist yet. */
+export const listDirs = (root: string) => {
 	try {
 		return readdirSync(root).map((name) => posix.join(root, name));
 	} catch {
