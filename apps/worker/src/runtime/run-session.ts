@@ -24,67 +24,114 @@ export interface RunSessionInput {
 const MAX_TEXT = 4000;
 const clip = (text: string) => (text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}…` : text);
 
+/** What the stream has told us so far; the result message needs it to classify the end. */
+interface SessionState {
+	input: RunSessionInput;
+	limited: boolean;
+	limitResetsAt?: Date;
+	initModel?: string;
+}
+
+type Of<T extends SDKMessage["type"]> = Extract<SDKMessage, { type: T }>;
+type Handled = SessionOutcome | undefined;
+
+async function onSystem(state: SessionState, msg: Of<"system">): Promise<Handled> {
+	if (msg.subtype !== "init") return undefined;
+	const { input } = state;
+	state.initModel = msg.model;
+	const { missing } = assertInitTools(msg.tools, input.profile);
+	input.onInit?.({ tools: msg.tools, missing });
+	await input.emit({ kind: "note", data: { event: "session_init", tools: msg.tools } });
+	return undefined;
+}
+
+type AssistantBlock = Of<"assistant">["message"]["content"][number];
+
+/** The event an assistant content block becomes, or none for blocks the log does not keep. */
+function eventForBlock(block: AssistantBlock): WorkerEvent | undefined {
+	if (block.type === "text" && block.text.trim()) {
+		return { kind: "agent_message", data: { text: clip(block.text) } };
+	}
+	if (block.type === "tool_use") {
+		return {
+			kind: "tool_call",
+			data: { tool: block.name, input: clip(JSON.stringify(block.input)) },
+		};
+	}
+	return undefined;
+}
+
+async function onAssistant(state: SessionState, msg: Of<"assistant">): Promise<Handled> {
+	for (const block of msg.message.content) {
+		const event = eventForBlock(block);
+		if (event) await state.input.emit(event);
+	}
+	if (msg.error === "rate_limit") state.limited = true;
+	return undefined;
+}
+
+async function onRateLimit(state: SessionState, msg: Of<"rate_limit_event">): Promise<Handled> {
+	if (msg.rate_limit_info.status !== "rejected") return undefined;
+	state.limited = true;
+	const at = msg.rate_limit_info.resetsAt;
+	if (at !== undefined) state.limitResetsAt = new Date(at * 1000);
+	return undefined;
+}
+
+async function onResult(state: SessionState, msg: Of<"result">): Promise<Handled> {
+	const usage = usageFromResult(msg, state.input.role);
+	// Kept on the run so "which model really ran" (#108) can be answered from the dashboard's
+	// events, not from a log that rotates away.
+	await state.input.emit({
+		kind: "note",
+		data: {
+			event: "session_models",
+			initModel: state.initModel ?? null,
+			recordedModel: usage.model ?? null,
+			modelUsage: msg.modelUsage,
+		},
+	});
+	await state.input.emit({ kind: "usage", data: usage });
+	if (usage.success) {
+		return { kind: "completed", result: msg.subtype === "success" ? msg.result : "", usage };
+	}
+	if (state.limited) return { kind: "usage_limit", resetsAt: state.limitResetsAt, usage };
+	return { kind: "failed", error: errorText(msg), usage };
+}
+
+type Handlers = {
+	[K in "system" | "assistant" | "rate_limit_event" | "result"]: (
+		state: SessionState,
+		msg: Of<K>,
+	) => Promise<Handled>;
+};
+
+const handlers: Handlers = {
+	system: onSystem,
+	assistant: onAssistant,
+	rate_limit_event: onRateLimit,
+	result: onResult,
+};
+
+/** Messages the session log has no use for (partial deltas, status pings) are skipped. */
+function dispatch(state: SessionState, msg: SDKMessage): Promise<Handled> {
+	if (!(msg.type in handlers)) return Promise.resolve(undefined);
+	const handle = handlers[msg.type as keyof Handlers] as (
+		s: SessionState,
+		m: SDKMessage,
+	) => Promise<Handled>;
+	return handle(state, msg);
+}
+
 /**
  * Drives one session to its end. Throws {@link ToolPolicyError} (and stops reading the stream)
  * if the session exposes tools beyond its profile.
  */
 export async function runSession(input: RunSessionInput): Promise<SessionOutcome> {
-	let limitResetsAt: Date | undefined;
-	let limited = false;
-	let initModel: string | undefined;
-
+	const state: SessionState = { input, limited: false };
 	for await (const msg of input.stream) {
-		switch (msg.type) {
-			case "system":
-				if (msg.subtype === "init") {
-					initModel = msg.model;
-					const { missing } = assertInitTools(msg.tools, input.profile);
-					input.onInit?.({ tools: msg.tools, missing });
-					await input.emit({ kind: "note", data: { event: "session_init", tools: msg.tools } });
-				}
-				break;
-			case "assistant":
-				for (const block of msg.message.content) {
-					if (block.type === "text" && block.text.trim()) {
-						await input.emit({ kind: "agent_message", data: { text: clip(block.text) } });
-					} else if (block.type === "tool_use") {
-						await input.emit({
-							kind: "tool_call",
-							data: { tool: block.name, input: clip(JSON.stringify(block.input)) },
-						});
-					}
-				}
-				if (msg.error === "rate_limit") limited = true;
-				break;
-			case "rate_limit_event":
-				if (msg.rate_limit_info.status === "rejected") {
-					limited = true;
-					const at = msg.rate_limit_info.resetsAt;
-					if (at !== undefined) limitResetsAt = new Date(at * 1000);
-				}
-				break;
-			case "result": {
-				const usage = usageFromResult(msg, input.role);
-				// Kept on the run so "which model really ran" (#108) can be answered from the dashboard's
-				// events, not from a log that rotates away.
-				await input.emit({
-					kind: "note",
-					data: {
-						event: "session_models",
-						initModel: initModel ?? null,
-						recordedModel: usage.model ?? null,
-						modelUsage: msg.modelUsage,
-					},
-				});
-				await input.emit({ kind: "usage", data: usage });
-				if (usage.success)
-					return { kind: "completed", result: msg.subtype === "success" ? msg.result : "", usage };
-				if (limited) return { kind: "usage_limit", resetsAt: limitResetsAt, usage };
-				return { kind: "failed", error: errorText(msg), usage };
-			}
-			default:
-				break;
-		}
+		const outcome = await dispatch(state, msg);
+		if (outcome) return outcome;
 	}
 	throw new Error("session ended without a result message");
 }
