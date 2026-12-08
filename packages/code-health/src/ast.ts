@@ -33,22 +33,8 @@ export function children(node: Node): Node[] {
 	return Object.entries(node).flatMap(([key, value]) => (key === "parent" ? [] : nodesIn(value)));
 }
 
-/** `else if` continues its `if`'s nesting level instead of going one deeper. */
-export function isElseIf(node: Node, child: Node): boolean {
-	return node.type === "IfStatement" && child === node.alternate && child.type === "IfStatement";
-}
-
 export function isFunction(node: Node): boolean {
 	return FUNCTION_TYPES.has(node.type) && node.body != null;
-}
-
-export function opensNesting(node: Node): boolean {
-	return (
-		node.type === "IfStatement" ||
-		node.type === "SwitchStatement" ||
-		node.type === "CatchClause" ||
-		LOOP_TYPES.has(node.type)
-	);
 }
 
 /** Keys whose subtrees read no variable: types, and the back-link to the parent. */

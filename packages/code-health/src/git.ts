@@ -14,7 +14,7 @@ export interface ChangedFile {
 	basePath?: RepoPath;
 }
 
-function git(repo: Repo, args: string[]): string {
+function git(repo: Pick<Repo, "root">, args: string[]): string {
 	return execFileSync("git", args, {
 		cwd: repo.root,
 		encoding: "utf8",
@@ -25,7 +25,7 @@ function git(repo: Repo, args: string[]): string {
 const lines = (out: string) => out.split("\n").filter(Boolean) as RepoPath[];
 
 export function openRepo(roots: string[]): Repo {
-	const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+	const root = git({ root: process.cwd() as RepoRoot }, ["rev-parse", "--show-toplevel"]).trim();
 	return { root: root as RepoRoot, roots: roots as RepoPath[] };
 }
 
