@@ -20,6 +20,30 @@ test.afterAll(async () => {
 const expectRow = (name: RegExp) => expect(page.getByRole("row", { name })).toBeVisible();
 const goTo = (name: string) => page.getByRole("link", { name }).click();
 
+/** Archives a list row, checks it is hidden, then finds it again under "Show archived". */
+async function archiveAndFindAgain(rows: { active: RegExp; archived: RegExp; link: string }) {
+	await page
+		.getByRole("row", { name: rows.active })
+		.getByRole("button", { name: "Archive" })
+		.click();
+	await expect(page.getByRole("link", { name: rows.link })).toHaveCount(0);
+
+	await page.getByLabel("Show archived").check();
+	const archived = page.getByRole("row", { name: rows.archived });
+	await expect(archived).toBeVisible();
+	// An archived item is tidied away, so it has nothing left to archive.
+	await expect(archived.getByRole("button", { name: "Archive" })).toHaveCount(0);
+}
+
+/** Fills the capture form and lands on the new idea. */
+async function captureIdea(fields: { title: string; description?: string; tags?: string }) {
+	await page.getByLabel("Title").fill(fields.title);
+	if (fields.description) await page.getByLabel("Description").fill(fields.description);
+	if (fields.tags) await page.getByLabel("Tags (comma separated)").fill(fields.tags);
+	await page.getByRole("button", { name: "Capture idea" }).click();
+	await expect(page.getByRole("heading", { name: fields.title })).toBeVisible();
+}
+
 /** The document, the agent's account and the pull request link, all readable on the card. */
 async function expectAssessmentReadable(card: Locator) {
 	await expect(card.getByRole("heading", { name: "E2E assessment" })).toBeVisible();
@@ -38,13 +62,12 @@ test("operator captures an idea and starts its assessment", async () => {
 	await goTo("Ideas");
 	await expect(page.getByText("No ideas yet.")).toBeVisible();
 
-	await page.getByLabel("Title").fill("Issue picker");
-	await page.getByLabel("Description").fill("Tells me which GitHub issue to do next.");
-	await page.getByLabel("Tags (comma separated)").fill("dev, tools");
-	await page.getByRole("button", { name: "Capture idea" }).click();
-
 	// Capturing lands on the idea, where the assessment starts.
-	await expect(page.getByRole("heading", { name: "Issue picker" })).toBeVisible();
+	await captureIdea({
+		title: "Issue picker",
+		description: "Tells me which GitHub issue to do next.",
+		tags: "dev, tools",
+	});
 	await expect(page.getByText("Status: captured")).toBeVisible();
 	await page.getByRole("button", { name: "Start opportunity assessment" }).click();
 	await goTo("Open the assessment run");
@@ -53,6 +76,28 @@ test("operator captures an idea and starts its assessment", async () => {
 	// The list shows the idea as assessing.
 	await goTo("Ideas");
 	await expectRow(/Issue picker\s+assessing/);
+});
+
+test("operator edits a captured idea, archives it and finds it with the archived filter (#102)", async () => {
+	await goTo("Ideas");
+	await captureIdea({ title: "Typo idae" });
+
+	await page.getByRole("button", { name: "Edit idea" }).click();
+	await page.getByRole("form", { name: "Edit the idea" }).getByLabel("Title").fill("Fixed idea");
+	await page.getByRole("button", { name: "Save" }).click();
+	await expect(page.getByRole("heading", { name: "Fixed idea" })).toBeVisible();
+
+	// The detail page also has an "All ideas" link, so "Ideas" would match twice.
+	await page.goto("/#/ideas");
+	await archiveAndFindAgain({
+		active: /Fixed idea\s+captured/,
+		archived: /Fixed idea\s+captured \(archived\)/,
+		link: "Fixed idea",
+	});
+
+	// The status filter narrows the list: this idea is captured, not accepted.
+	await page.getByLabel("Status").selectOption("accepted");
+	await expect(page.getByRole("link", { name: "Fixed idea" })).toHaveCount(0);
 });
 
 test("operator signs in, finds the run, approves it with a reason", async () => {
@@ -97,15 +142,11 @@ test("operator signs in, finds the run, approves it with a reason", async () => 
 
 test("operator archives a finished run and finds it again with the archived filter (#56)", async () => {
 	await page.goto("/#/runs");
-	const row = page.getByRole("row", { name: /e2e\.brief v1\s+succeeded/ });
-	await row.getByRole("button", { name: "Archive" }).click();
-	await expect(page.getByRole("link", { name: "e2e.brief v1" })).toHaveCount(0);
-
-	await page.getByLabel("Show archived").check();
-	const archived = page.getByRole("row", { name: /e2e\.brief v1\s+succeeded \(archived\)/ });
-	await expect(archived).toBeVisible();
-	// An archived run is done, so it has nothing left to archive.
-	await expect(archived.getByRole("button", { name: "Archive" })).toHaveCount(0);
+	await archiveAndFindAgain({
+		active: /e2e\.brief v1\s+succeeded/,
+		archived: /e2e\.brief v1\s+succeeded \(archived\)/,
+		link: "e2e.brief v1",
+	});
 });
 
 test("a run that hit the usage limit shows its paused attempt and the reason", async () => {

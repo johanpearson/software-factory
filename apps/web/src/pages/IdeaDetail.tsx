@@ -1,6 +1,7 @@
 import { IdeaView } from "@factory/contracts";
 import { apiGet } from "../api.ts";
 import { useResource } from "../resource.ts";
+import { IdeaActions } from "./IdeaActions.tsx";
 import { Loadable } from "./Loadable.tsx";
 import { StartAssessment } from "./StartAssessment.tsx";
 import { Time } from "./Time.tsx";
@@ -19,7 +20,9 @@ export function IdeaDetail({ id }: { id: string }) {
 						<p>
 							Status: {idea.status} · Verdict: {idea.verdict ?? "–"} · Score: {idea.score ?? "–"} ·
 							captured <Time iso={idea.createdAt} />
+							{idea.archivedAt && " · archived"}
 						</p>
+						<IdeaActions idea={idea} onChange={reload} />
 						{idea.tags.length > 0 && <p>Tags: {idea.tags.join(", ")}</p>}
 						{/* Text, not markdown: the operator wrote it, but it is shown as written. */}
 						<p style={{ whiteSpace: "pre-wrap" }}>{idea.description || "No description."}</p>

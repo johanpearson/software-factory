@@ -139,3 +139,67 @@ describe("POST /ideas/:id/assessment", () => {
 		expect(res.statusCode).toBe(404);
 	});
 });
+
+describe("ideas API: edit, archive and filter", () => {
+	const post = (url: string, payload?: object, headers = asOperator) =>
+		app.inject({ method: "POST", url, headers, payload });
+	const listIds = async (query: string) =>
+		(
+			(await app.inject({ method: "GET", url: `/ideas?${query}`, headers: asOperator })).json() as {
+				ideas: { id: string }[];
+			}
+		).ideas.map((i) => i.id);
+
+	it("edits a captured idea and refuses an empty, unknown-field or worker edit", async () => {
+		const idea = await create();
+		const res = await post(`/ideas/${idea.id}`, { title: "Renamed", tags: ["a"] });
+		expect(res.statusCode, res.body).toBe(200);
+		expect(IdeaView.parse(res.json())).toMatchObject({ title: "Renamed", tags: ["a"] });
+
+		for (const bad of [{}, { status: "accepted" }, { title: " " }]) {
+			expect((await post(`/ideas/${idea.id}`, bad)).statusCode, JSON.stringify(bad)).toBe(400);
+		}
+	});
+
+	it("answers 403 to a worker and 404 for an unknown idea when editing", async () => {
+		const idea = await create();
+		expect((await post(`/ideas/${idea.id}`, { title: "x" }, asWorker)).statusCode).toBe(403);
+		expect((await post(`/ideas/${missing}`, { title: "x" })).statusCode).toBe(404);
+	});
+
+	it("answers 409 when editing an idea whose assessment has started", async () => {
+		const idea = await create();
+		await post(`/ideas/${idea.id}/assessment`);
+		expect((await post(`/ideas/${idea.id}`, { title: "Too late" })).statusCode).toBe(409);
+	});
+
+	it("archives an idea, hides it by default and shows it with archived=show", async () => {
+		const idea = await create();
+		const res = await post(`/ideas/${idea.id}/archive`);
+		expect(res.json()).toEqual({ applied: true });
+		expect(await listIds("archived=hide&limit=200")).not.toContain(idea.id);
+		expect(await listIds("limit=200")).not.toContain(idea.id);
+		expect(await listIds("archived=show&limit=200")).toContain(idea.id);
+		expect((await post(`/ideas/${idea.id}/archive`)).json()).toMatchObject({ applied: false });
+	});
+
+	it("answers 409 for an assessing idea, 403 for a worker, 404 for an unknown idea", async () => {
+		const idea = await create();
+		await post(`/ideas/${idea.id}/assessment`);
+		expect((await post(`/ideas/${idea.id}/archive`)).statusCode).toBe(409);
+		expect((await post(`/ideas/${idea.id}/archive`, undefined, asWorker)).statusCode).toBe(403);
+		expect((await post(`/ideas/${missing}/archive`)).statusCode).toBe(404);
+	});
+
+	it("filters by status and rejects an unknown archived value", async () => {
+		const idea = await create();
+		expect(await listIds("status=captured&limit=200")).toContain(idea.id);
+		expect(await listIds("status=accepted&limit=200")).not.toContain(idea.id);
+		const bad = await app.inject({
+			method: "GET",
+			url: "/ideas?archived=maybe",
+			headers: asOperator,
+		});
+		expect(bad.statusCode).toBe(400);
+	});
+});
