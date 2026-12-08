@@ -27,5 +27,6 @@ export function isTest(path: RepoPath): boolean {
 /** Undefined for a generated file, which is not scored. */
 export function scoreSource(file: SourceFile): Scored | undefined {
 	if (GENERATED.test(file.text.split("\n", 5).join("\n"))) return undefined;
-	return scoreFile(analyse(file.path, file.text), { test: isTest(file.path) });
+	const test = isTest(file.path);
+	return scoreFile(analyse(file.path, file.text, { closeDuplicates: !test }), { test });
 }

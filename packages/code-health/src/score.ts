@@ -4,7 +4,7 @@
 // Only a file with no findings scores 10, which is the threshold (ADR 0011); the weights decide
 // which file to fix first, not whether it passes.
 import type { Duplicate, FileMetrics, FunctionMetrics } from "./analyse.ts";
-import { MIN_BLOCK_NODES } from "./duplication.ts";
+import { MIN_BLOCK_NODES, MIN_SOURCE_BLOCK_NODES } from "./duplication.ts";
 
 export interface Finding {
 	rule: string;
@@ -48,7 +48,7 @@ export const LIMITS = {
 	/** A copied function, in syntax-tree nodes. */
 	duplicateNodes: 20,
 	/** A copied block of statements, found from this size (duplication.ts). */
-	duplicateBlockNodes: MIN_BLOCK_NODES,
+	duplicateBlockNodes: Math.min(MIN_BLOCK_NODES, MIN_SOURCE_BLOCK_NODES),
 	duplicateAssertions: 3,
 } as const;
 
