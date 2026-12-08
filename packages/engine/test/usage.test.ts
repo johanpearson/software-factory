@@ -36,20 +36,20 @@ afterAll(async () => {
 
 async function startRun(name: string) {
 	const key = uniqueKey(name);
-	await engine.registerDefinition(draftReviewDefinition(key), operator);
-	const { runId } = await engine.startRun({ definitionKey: key }, operator);
+	await engine.runs.registerDefinition(draftReviewDefinition(key), operator);
+	const { runId } = await engine.runs.start({ definitionKey: key }, operator);
 	return { runId, key };
 }
 
 async function enrol(name: string) {
-	const { code } = await engine.createEnrolmentCode(operator);
-	return engine.enrolWorker({ code, name, capabilities: { runtimeProfiles: [], tools: [] } });
+	const { code } = await engine.workers.createEnrolmentCode(operator);
+	return engine.workers.enrol({ code, name, capabilities: { runtimeProfiles: [], tools: [] } });
 }
 
 /** Leases until it gets this run's job; the queue is shared with other test files. */
 async function lease(workerId: string, runId: string) {
 	return waitFor(async () => {
-		const job = await engine.leaseJob(workerId);
+		const job = await engine.workers.leaseJob(workerId);
 		return job?.runId === runId ? job : undefined;
 	});
 }
@@ -81,7 +81,7 @@ describe("usage summary", () => {
 		// A unique role and model keep this test independent of usage rows from other files.
 		const role = `role-${key}`;
 		const model = `model-${key}`;
-		await engine.recordWorkerEvents(job.stepRunId, workerId, [
+		await engine.workers.recordEvents({ stepRunId: job.stepRunId, workerId }, [
 			usage({ role, model }),
 			usage({ role, model, inputTokens: 300, estimatedCostUsd: 0.75, success: false }),
 		]);
@@ -89,7 +89,7 @@ describe("usage summary", () => {
 		// The engine clock is frozen at test start, but rows are stamped with the database clock, so
 		// ask for an explicit range that includes them.
 		const to = new Date(Date.now() + 3600_000).toISOString();
-		const summary = UsageSummary.parse(await engine.getUsageSummary({ to }));
+		const summary = UsageSummary.parse(await engine.usage.summary({ to }));
 		const byRole = summary.byRole.find((r) => r.key === role);
 		expect(byRole).toMatchObject({
 			sessions: 2,
@@ -110,7 +110,7 @@ describe("usage summary", () => {
 	it("only counts records inside the range", async () => {
 		const future = new Date(clockMs + 3600_000).toISOString();
 		const later = new Date(clockMs + 7200_000).toISOString();
-		const summary = await engine.getUsageSummary({ from: future, to: later });
+		const summary = await engine.usage.summary({ from: future, to: later });
 		expect(summary.totals.sessions).toBe(0);
 		expect(summary.totals.billedCostUsd).toBeNull();
 		expect(summary.sessions).toEqual([]);
@@ -123,7 +123,7 @@ describe("overview", () => {
 		const { runId, key } = await startRun("running");
 		await lease(workerId, runId);
 
-		const overview = Overview.parse(await engine.getOverview());
+		const overview = Overview.parse(await engine.usage.overview());
 		expect(overview.runningSteps).toContainEqual(
 			expect.objectContaining({
 				runId,
@@ -136,8 +136,8 @@ describe("overview", () => {
 	});
 
 	it("counts pending approvals and does not list a cancelled run as a failure", async () => {
-		const before = (await engine.getOverview()).pendingApprovals;
-		await engine.createApproval(
+		const before = (await engine.usage.overview()).pendingApprovals;
+		await engine.approvals.create(
 			{
 				kind: "stage_gate",
 				risk: "low",
@@ -148,20 +148,20 @@ describe("overview", () => {
 			},
 			operator,
 		);
-		expect((await engine.getOverview()).pendingApprovals).toBe(before + 1);
+		expect((await engine.usage.overview()).pendingApprovals).toBe(before + 1);
 
 		const { runId } = await startRun("failed");
-		await engine.cancelRun(runId, "not a failure", operator);
-		const failures = (await engine.getOverview()).recentFailures;
+		await engine.runs.cancel(runId, "not a failure", operator);
+		const failures = (await engine.usage.overview()).recentFailures;
 		expect(failures.find((r) => r.id === runId)).toBeUndefined();
 	});
 
 	it("does not list a rejected run as a failure (#111)", async () => {
 		const { runId } = await startRun("rejected");
-		await engine.completeStep((await currentStep(db, runId)).id, { outcome: "done" }, worker);
+		await engine.runs.completeStep((await currentStep(db, runId)).id, { outcome: "done" }, worker);
 		await decideCurrent(engine, db, runId, "rejected");
-		expect((await engine.getRun(runId)).run.status).toBe("rejected");
-		const failures = (await engine.getOverview()).recentFailures;
+		expect((await engine.runs.get(runId)).run.status).toBe("rejected");
+		const failures = (await engine.usage.overview()).recentFailures;
 		expect(failures.find((r) => r.id === runId)).toBeUndefined();
 	});
 
@@ -170,13 +170,16 @@ describe("overview", () => {
 		const { runId } = await startRun("pause");
 		const job = await lease(workerId, runId);
 		const resumeAt = new Date(clockMs + 90 * 60_000);
-		await engine.finishJob(job.stepRunId, workerId, {
-			status: "paused",
-			reason: "limit",
-			resumeAt: resumeAt.toISOString(),
-		});
+		await engine.workers.finishJob(
+			{ stepRunId: job.stepRunId, workerId },
+			{
+				status: "paused",
+				reason: "limit",
+				resumeAt: resumeAt.toISOString(),
+			},
+		);
 
-		const { subscriptionPausedUntil } = await engine.getOverview();
+		const { subscriptionPausedUntil } = await engine.usage.overview();
 		expect(subscriptionPausedUntil).not.toBeNull();
 		const until = new Date(subscriptionPausedUntil as string).getTime();
 		// The overview shows the latest resume time of all paused steps, and other test files
@@ -186,6 +189,6 @@ describe("overview", () => {
 
 		// The engine clamps a pause to 7 days. Past that, no pause is still waiting.
 		clockMs = Date.now() + 8 * 24 * 3600_000;
-		expect((await engine.getOverview()).subscriptionPausedUntil).toBeNull();
+		expect((await engine.usage.overview()).subscriptionPausedUntil).toBeNull();
 	});
 });

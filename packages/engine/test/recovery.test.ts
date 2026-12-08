@@ -58,8 +58,8 @@ function twoTasks(key: string, deadlineSeconds = 3600) {
 }
 
 async function start(engine: WorkflowEngine, definition: { key: string }) {
-	await engine.registerDefinition(definition, operator);
-	return (await engine.startRun({ definitionKey: definition.key }, operator)).runId;
+	await engine.runs.registerDefinition(definition, operator);
+	return (await engine.runs.start({ definitionKey: definition.key }, operator)).runId;
 }
 
 describe("crash and restart", () => {
@@ -69,7 +69,11 @@ describe("crash and restart", () => {
 
 		// No engine runs here. A fresh one picks up where the stored state says the run is.
 		await withEngine(async (engine) => {
-			await engine.completeStep((await currentStep(db, runId)).id, { outcome: "done" }, worker);
+			await engine.runs.completeStep(
+				(await currentStep(db, runId)).id,
+				{ outcome: "done" },
+				worker,
+			);
 			await decideCurrent(engine, db, runId, "approved");
 		});
 		expect(await runRow(db, runId)).toMatchObject({ status: "succeeded" });
@@ -102,7 +106,7 @@ describe("crash and restart", () => {
 				when (new.data->>'runId' = '${runId}') execute function test_fail_audit()`);
 			try {
 				await expect(
-					engine.completeStep(first.id, { outcome: "done" }, worker),
+					engine.runs.completeStep(first.id, { outcome: "done" }, worker),
 				).rejects.toMatchObject({
 					cause: { message: "injected failure" },
 				});
@@ -120,7 +124,7 @@ describe("crash and restart", () => {
 			expect(jobs).toEqual([{ id: first.id }]);
 
 			// The same delivery succeeds once the fault is gone.
-			expect(await engine.completeStep(first.id, { outcome: "done" }, worker)).toEqual({
+			expect(await engine.runs.completeStep(first.id, { outcome: "done" }, worker)).toEqual({
 				applied: true,
 			});
 			expect(await currentStep(db, runId)).toMatchObject({ step_key: "second", status: "queued" });
@@ -134,11 +138,11 @@ describe("duplicate delivery", () => {
 			const runId = await start(engine, twoTasks(uniqueKey("dup")));
 			const first = await currentStep(db, runId);
 			const results = await Promise.all([
-				engine.completeStep(first.id, { outcome: "done" }, worker),
-				engine.completeStep(first.id, { outcome: "done" }, worker),
+				engine.runs.completeStep(first.id, { outcome: "done" }, worker),
+				engine.runs.completeStep(first.id, { outcome: "done" }, worker),
 			]);
 			expect(results.filter((r) => r.applied)).toHaveLength(1);
-			expect(await engine.completeStep(first.id, { outcome: "done" }, worker)).toMatchObject({
+			expect(await engine.runs.completeStep(first.id, { outcome: "done" }, worker)).toMatchObject({
 				applied: false,
 			});
 			expect(await steps(db, runId)).toMatchObject([
@@ -152,8 +156,8 @@ describe("duplicate delivery", () => {
 		await withEngine(async (engine) => {
 			const runId = await start(engine, twoTasks(uniqueKey("late"), 1));
 			const first = await currentStep(db, runId);
-			await engine.completeStep(first.id, { outcome: "done" }, worker);
-			expect(await engine.failStep(first.id, { error: "late" }, worker)).toMatchObject({
+			await engine.runs.completeStep(first.id, { outcome: "done" }, worker);
+			expect(await engine.runs.failStep(first.id, { error: "late" }, worker)).toMatchObject({
 				applied: false,
 			});
 
@@ -174,14 +178,14 @@ describe("retries", () => {
 		await withEngine(async (engine) => {
 			const runId = await start(engine, twoTasks(uniqueKey("retry")));
 			const attempt1 = await currentStep(db, runId);
-			await engine.failStep(attempt1.id, { error: "tool crashed" }, worker);
+			await engine.runs.failStep(attempt1.id, { error: "tool crashed" }, worker);
 
 			const attempt2 = await currentStep(db, runId);
 			expect(attempt2).toMatchObject({ step_key: "first", attempt: 2, status: "queued" });
 			const job = await agentJob(db, attempt2.id);
 			expect(job?.start_after.getTime()).toBeGreaterThan(Date.now());
 
-			await engine.failStep(attempt2.id, { error: "tool crashed again" }, worker);
+			await engine.runs.failStep(attempt2.id, { error: "tool crashed again" }, worker);
 			expect(await runRow(db, runId)).toMatchObject({
 				status: "failed",
 				error: 'step "first" failed after 2 attempt(s): tool crashed again',
@@ -201,7 +205,7 @@ describe("retries", () => {
 	it("does not retry a failure marked non-retryable", async () => {
 		await withEngine(async (engine) => {
 			const runId = await start(engine, twoTasks(uniqueKey("fatal")));
-			await engine.failStep(
+			await engine.runs.failStep(
 				(await currentStep(db, runId)).id,
 				{ error: "bad", retryable: false },
 				worker,

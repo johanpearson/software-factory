@@ -57,11 +57,11 @@ afterAll(async () => {
 /** A run waiting at its approval step; returns the pending approval's id. */
 async function runAtApproval() {
 	const key = uniqueKey("appr");
-	await engine.registerDefinition(draftReviewDefinition(key), operator);
-	const { runId } = await engine.startRun({ definitionKey: key }, operator);
-	await engine.completeStep((await currentStep(db, runId)).id, { outcome: "done" }, worker);
-	const [pending] = await engine
-		.listApprovals({ status: "pending" })
+	await engine.runs.registerDefinition(draftReviewDefinition(key), operator);
+	const { runId } = await engine.runs.start({ definitionKey: key }, operator);
+	await engine.runs.completeStep((await currentStep(db, runId)).id, { outcome: "done" }, worker);
+	const [pending] = await engine.approvals
+		.list({ status: "pending" })
 		.then((all) => all.filter((a) => a.runId === runId));
 	if (!pending) throw new Error("no pending approval");
 	return { runId, approvalId: pending.id };
@@ -92,7 +92,7 @@ const auditRows = async (approvalId: string) =>
 describe("deciding an approval", () => {
 	it("records the decision, audits it and resumes the run in one go", async () => {
 		const { runId, approvalId } = await runAtApproval();
-		const result = await engine.decideApproval(
+		const result = await engine.approvals.decide(
 			approvalId,
 			{ decision: "approved", reason: "Looks right" },
 			operator,
@@ -110,7 +110,7 @@ describe("deciding an approval", () => {
 
 	it("routes changes_requested and rejected through the definition", async () => {
 		const a = await runAtApproval();
-		await engine.decideApproval(
+		await engine.approvals.decide(
 			a.approvalId,
 			{ decision: "changes_requested", reason: "x" },
 			operator,
@@ -118,28 +118,28 @@ describe("deciding an approval", () => {
 		expect(await currentStep(db, a.runId)).toMatchObject({ step_key: "draft", status: "queued" });
 
 		const b = await runAtApproval();
-		await engine.decideApproval(b.approvalId, { decision: "rejected", reason: "no" }, operator);
+		await engine.approvals.decide(b.approvalId, { decision: "rejected", reason: "no" }, operator);
 		expect(await runRow(db, b.runId)).toMatchObject({ status: "rejected" });
 	});
 
 	it("decides only once", async () => {
 		const { approvalId } = await runAtApproval();
-		await engine.decideApproval(approvalId, { decision: "approved", reason: "ok" }, operator);
+		await engine.approvals.decide(approvalId, { decision: "approved", reason: "ok" }, operator);
 		expect(
-			await engine.decideApproval(approvalId, { decision: "rejected", reason: "late" }, operator),
+			await engine.approvals.decide(approvalId, { decision: "rejected", reason: "late" }, operator),
 		).toEqual({ result: "not_decided", reason: "approval is approved" });
-		expect((await engine.getApproval(approvalId)).status).toBe("approved");
+		expect((await engine.approvals.get(approvalId)).status).toBe("approved");
 	});
 
 	it("applies exactly one of two simultaneous decisions", async () => {
 		const { runId, approvalId } = await runAtApproval();
 		const results = await Promise.all(
 			(["approved", "rejected"] as const).map((decision) =>
-				engine.decideApproval(approvalId, { decision, reason: "race" }, operator),
+				engine.approvals.decide(approvalId, { decision, reason: "race" }, operator),
 			),
 		);
 		expect(results.map((r) => r.result).sort()).toEqual(["decided", "not_decided"]);
-		const final = (await engine.getApproval(approvalId)).status;
+		const final = (await engine.approvals.get(approvalId)).status;
 		// The run followed the one decision that won, not both.
 		expect(await runRow(db, runId)).toMatchObject({
 			status: final === "approved" ? "succeeded" : "failed",
@@ -148,14 +148,14 @@ describe("deciding an approval", () => {
 
 	it("cannot be decided after the run was cancelled", async () => {
 		const { runId, approvalId } = await runAtApproval();
-		await engine.cancelRun(runId, "stop", operator);
+		await engine.runs.cancel(runId, "stop", operator);
 		expect(
-			await engine.decideApproval(approvalId, { decision: "approved", reason: "ok" }, operator),
+			await engine.approvals.decide(approvalId, { decision: "approved", reason: "ok" }, operator),
 		).toEqual({ result: "not_decided", reason: "approval is cancelled" });
 	});
 
 	it("expires an approval whose time ran out", async () => {
-		const created = await engine.createApproval(
+		const created = await engine.approvals.create(
 			{
 				...request("expiring.md"),
 				artefacts: [],
@@ -165,9 +165,9 @@ describe("deciding an approval", () => {
 		);
 		await new Promise((r) => setTimeout(r, 400));
 		expect(
-			await engine.decideApproval(created.id, { decision: "approved", reason: "ok" }, operator),
+			await engine.approvals.decide(created.id, { decision: "approved", reason: "ok" }, operator),
 		).toEqual({ result: "not_decided", reason: "approval expired" });
-		expect((await engine.getApproval(created.id)).status).toBe("expired");
+		expect((await engine.approvals.get(created.id)).status).toBe("expired");
 	});
 });
 
@@ -178,9 +178,9 @@ describe("who may decide", () => {
 	])("refuses a %s actor and changes nothing", async (_name, actor) => {
 		const { runId, approvalId } = await runAtApproval();
 		await expect(
-			engine.decideApproval(approvalId, { decision: "approved", reason: "sneaky" }, actor),
+			engine.approvals.decide(approvalId, { decision: "approved", reason: "sneaky" }, actor),
 		).rejects.toThrow(ForbiddenError);
-		expect((await engine.getApproval(approvalId)).status).toBe("pending");
+		expect((await engine.approvals.get(approvalId)).status).toBe("pending");
 		expect(await runRow(db, runId)).toMatchObject({ status: "waiting_approval" });
 	});
 
@@ -188,19 +188,19 @@ describe("who may decide", () => {
 		const { runId, approvalId } = await runAtApproval();
 		const step = await currentStep(db, runId);
 		for (const actor of [worker, operator]) {
-			await expect(engine.completeStep(step.id, { outcome: "approved" }, actor)).rejects.toThrow(
-				ForbiddenError,
-			);
+			await expect(
+				engine.runs.completeStep(step.id, { outcome: "approved" }, actor),
+			).rejects.toThrow(ForbiddenError);
 		}
-		expect((await engine.getApproval(approvalId)).status).toBe("pending");
+		expect((await engine.approvals.get(approvalId)).status).toBe("pending");
 		expect(await runRow(db, runId)).toMatchObject({ status: "waiting_approval" });
 	});
 });
 
 describe("content binding", () => {
 	it("decides normally when the artefacts are unchanged", async () => {
-		const created = await engine.createApproval(request("same.md"), operator);
-		const result = await engine.decideApproval(
+		const created = await engine.approvals.create(request("same.md"), operator);
+		const result = await engine.approvals.decide(
 			created.id,
 			{ decision: "approved", reason: "ok" },
 			operator,
@@ -209,10 +209,10 @@ describe("content binding", () => {
 	});
 
 	it("invalidates and re-requests when an artefact changed", async () => {
-		const created = await engine.createApproval(request("changed.md", "a"), operator);
+		const created = await engine.approvals.create(request("changed.md", "a"), operator);
 		files.set("repo:changed.md", { commitSha: sha("b"), contentHash: hash("b") });
 
-		const result = await engine.decideApproval(
+		const result = await engine.approvals.decide(
 			created.id,
 			{ decision: "approved", reason: "ok" },
 			operator,
@@ -230,7 +230,7 @@ describe("content binding", () => {
 		]);
 
 		// The replacement binds the new content, so it can now be approved.
-		const again = await engine.decideApproval(
+		const again = await engine.approvals.decide(
 			result.replacement.id,
 			{ decision: "approved", reason: "re-read" },
 			operator,
@@ -253,7 +253,7 @@ describe("content binding", () => {
 		);
 		files.set("repo:gate.md", { commitSha: sha("c"), contentHash: hash("c") });
 
-		const result = await engine.decideApproval(
+		const result = await engine.approvals.decide(
 			approvalId,
 			{ decision: "approved", reason: "ok" },
 			operator,
@@ -262,7 +262,7 @@ describe("content binding", () => {
 		expect(await runRow(db, runId)).toMatchObject({ status: "waiting_approval" });
 		expect(result.replacement.stepRunId).toBe((await currentStep(db, runId)).id);
 
-		await engine.decideApproval(
+		await engine.approvals.decide(
 			result.replacement.id,
 			{ decision: "approved", reason: "ok" },
 			operator,
@@ -271,21 +271,21 @@ describe("content binding", () => {
 	});
 
 	it("fails closed when the content cannot be checked", async () => {
-		const created = await engine.createApproval(request("unchecked.md"), operator);
+		const created = await engine.approvals.create(request("unchecked.md"), operator);
 		await expect(
-			bare.decideApproval(created.id, { decision: "approved", reason: "ok" }, operator),
+			bare.approvals.decide(created.id, { decision: "approved", reason: "ok" }, operator),
 		).rejects.toThrow(ArtefactVerificationError);
 		files.delete("repo:unchecked.md");
 		await expect(
-			engine.decideApproval(created.id, { decision: "approved", reason: "ok" }, operator),
+			engine.approvals.decide(created.id, { decision: "approved", reason: "ok" }, operator),
 		).rejects.toThrow(ArtefactVerificationError);
-		expect((await engine.getApproval(created.id)).status).toBe("pending");
+		expect((await engine.approvals.get(created.id)).status).toBe("pending");
 	});
 });
 
 describe("creating and listing", () => {
 	it("creates a pending approval with its artefact refs and an audit row", async () => {
-		const created = await engine.createApproval(request("new.md"), worker);
+		const created = await engine.approvals.create(request("new.md"), worker);
 		expect(created).toMatchObject({
 			status: "pending",
 			kind: "merge",
@@ -297,15 +297,18 @@ describe("creating and listing", () => {
 	});
 
 	it("filters the list by status", async () => {
-		const created = await engine.createApproval({ ...request("list.md"), artefacts: [] }, operator);
-		await engine.decideApproval(created.id, { decision: "rejected", reason: "no" }, operator);
-		const rejected = await engine.listApprovals({ status: "rejected" });
+		const created = await engine.approvals.create(
+			{ ...request("list.md"), artefacts: [] },
+			operator,
+		);
+		await engine.approvals.decide(created.id, { decision: "rejected", reason: "no" }, operator);
+		const rejected = await engine.approvals.list({ status: "rejected" });
 		expect(rejected.map((a) => a.id)).toContain(created.id);
-		const pending = await engine.listApprovals({ status: "pending" });
+		const pending = await engine.approvals.list({ status: "pending" });
 		expect(pending.map((a) => a.id)).not.toContain(created.id);
 	});
 
 	it("reports an unknown approval", async () => {
-		await expect(engine.getApproval(randomUUID())).rejects.toThrow("no approval");
+		await expect(engine.approvals.get(randomUUID())).rejects.toThrow("no approval");
 	});
 });

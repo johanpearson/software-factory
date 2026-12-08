@@ -133,5 +133,16 @@ export async function decideCurrent(
 		[step.id],
 	);
 	if (!rows[0]) throw new Error(`no pending approval for run ${runId}`);
-	return engine.decideApproval(rows[0].id, { decision, reason: "test" }, operator);
+	return engine.approvals.decide(rows[0].id, { decision, reason: "test" }, operator);
+}
+
+/** Registers the draft-review definition under a fresh key and starts a run on it. */
+export async function startDraftReviewRun(
+	engine: WorkflowEngine,
+	name: string,
+): Promise<{ key: string; runId: string }> {
+	const key = uniqueKey(name);
+	await engine.runs.registerDefinition(draftReviewDefinition(key), operator);
+	const { runId } = await engine.runs.start({ definitionKey: key }, operator);
+	return { key, runId };
 }

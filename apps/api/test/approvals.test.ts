@@ -117,7 +117,7 @@ describe("approvals API", () => {
 			payload: { decision: "approved", reason: "self-approval" },
 		});
 		expect(res.statusCode).toBe(403);
-		expect((await engine.getApproval(created.id)).status).toBe("pending");
+		expect((await engine.approvals.get(created.id)).status).toBe("pending");
 	});
 
 	it("requires a reason and a valid decision", async () => {
@@ -136,7 +136,7 @@ describe("approvals API", () => {
 			});
 			expect(res.statusCode, JSON.stringify(payload)).toBe(400);
 		}
-		expect((await engine.getApproval(created.id)).status).toBe("pending");
+		expect((await engine.approvals.get(created.id)).status).toBe("pending");
 	});
 
 	it("answers 409 for a second decision and 404 for an unknown approval", async () => {

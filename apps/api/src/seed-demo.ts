@@ -31,8 +31,8 @@ await engine.start();
 try {
 	const actor = { type: "system", id: "seed-demo" } as const;
 	// Re-registering the same content is a no-op, so the script is safe to run twice.
-	await engine.registerDefinition(definition, actor);
-	const { runId } = await engine.startRun({ definitionKey: definition.key }, actor);
+	await engine.runs.registerDefinition(definition, actor);
+	const { runId } = await engine.runs.start({ definitionKey: definition.key }, actor);
 	console.log(`Started run ${runId}. Open http://127.0.0.1:5173/#/runs/${runId}`);
 } finally {
 	await engine.stop();

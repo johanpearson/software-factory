@@ -10,7 +10,7 @@ const databaseUrl = reveal(await bootstrap(process.env).secrets.require("APP_DAT
 const engine = new WorkflowEngine({ connectionString: databaseUrl });
 await engine.start();
 try {
-	const { code, expiresAt } = await engine.createEnrolmentCode({
+	const { code, expiresAt } = await engine.workers.createEnrolmentCode({
 		type: "operator",
 		id: "operator",
 	});

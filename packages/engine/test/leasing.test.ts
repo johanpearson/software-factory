@@ -40,8 +40,8 @@ afterAll(async () => {
 });
 
 async function enrolWorker(name = "wsl") {
-	const { code } = await engine.createEnrolmentCode(operator);
-	return engine.enrolWorker({
+	const { code } = await engine.workers.createEnrolmentCode(operator);
+	return engine.workers.enrol({
 		code,
 		name,
 		capabilities: { runtimeProfiles: [], tools: [] },
@@ -51,17 +51,25 @@ async function enrolWorker(name = "wsl") {
 /** A run parked on its first agent step, queued for a worker. */
 async function queuedRun() {
 	const key = uniqueKey("lease");
-	await engine.registerDefinition(draftReviewDefinition(key), operator);
-	const { runId } = await engine.startRun({ definitionKey: key }, operator);
+	await engine.runs.registerDefinition(draftReviewDefinition(key), operator);
+	const { runId } = await engine.runs.start({ definitionKey: key }, operator);
 	return { runId, key };
 }
 
 /** Leases jobs until it gets one for this run; the queue is shared with other test files. */
 async function leaseFor(workerId: string, runId: string) {
 	return waitFor(async () => {
-		const job = await engine.leaseJob(workerId);
+		const job = await engine.workers.leaseJob(workerId);
 		return job?.runId === runId ? job : undefined;
 	});
+}
+
+/** A worker holding the lease on a fresh run's first step. */
+async function heldStep() {
+	const { workerId } = await enrolWorker();
+	const { runId } = await queuedRun();
+	const job = await leaseFor(workerId, runId);
+	return { runId, job, workerId, holder: { stepRunId: job.stepRunId, workerId } };
 }
 
 const usageReport = (over: Record<string, unknown> = {}) => ({
@@ -84,16 +92,16 @@ const asWorker = (workerId: string): Actor => ({ type: "worker", id: workerId })
 
 describe("enrolment", () => {
 	it("exchanges a one-time code for a token, once", async () => {
-		const { code } = await engine.createEnrolmentCode(operator);
+		const { code } = await engine.workers.createEnrolmentCode(operator);
 		const request = { code, name: "wsl", capabilities: { runtimeProfiles: [], tools: [] } };
-		const { workerId, token } = await engine.enrolWorker(request);
-		expect(await engine.authenticateWorker(token)).toEqual({ workerId });
-		await expect(engine.enrolWorker(request)).rejects.toThrow(/invalid, used or expired/);
+		const { workerId, token } = await engine.workers.enrol(request);
+		expect(await engine.workers.authenticate(token)).toEqual({ workerId });
+		await expect(engine.workers.enrol(request)).rejects.toThrow(/invalid, used or expired/);
 	});
 
 	it("stores only hashes of the code and the token", async () => {
-		const { code } = await engine.createEnrolmentCode(operator);
-		const { token } = await engine.enrolWorker({
+		const { code } = await engine.workers.createEnrolmentCode(operator);
+		const { token } = await engine.workers.enrol({
 			code,
 			name: "hashes",
 			capabilities: { runtimeProfiles: [], tools: [] },
@@ -106,17 +114,23 @@ describe("enrolment", () => {
 	});
 
 	it("refuses an expired code", async () => {
-		const { code } = await engine.createEnrolmentCode(operator, 60);
+		const { code } = await engine.workers.createEnrolmentCode(operator, 60);
 		clockMs += 61_000;
 		await expect(
-			engine.enrolWorker({ code, name: "late", capabilities: { runtimeProfiles: [], tools: [] } }),
+			engine.workers.enrol({
+				code,
+				name: "late",
+				capabilities: { runtimeProfiles: [], tools: [] },
+			}),
 		).rejects.toThrow(/invalid, used or expired/);
 	});
 
 	it("lets only the operator create codes and revoke workers", async () => {
-		await expect(engine.createEnrolmentCode(asWorker("x"))).rejects.toThrow(/cannot create/);
+		await expect(engine.workers.createEnrolmentCode(asWorker("x"))).rejects.toThrow(
+			/cannot create/,
+		);
 		const { workerId } = await enrolWorker();
-		await expect(engine.revokeWorker(workerId, asWorker(workerId))).rejects.toThrow(
+		await expect(engine.workers.revoke(workerId, asWorker(workerId))).rejects.toThrow(
 			/cannot revoke/,
 		);
 	});
@@ -147,7 +161,7 @@ describe("leasing", () => {
 		const job = await leaseFor(a.workerId, runId);
 		// Nothing else for this run is queued, so b can never get this step.
 		for (let i = 0; i < 3; i++) {
-			const other = await engine.leaseJob(b.workerId);
+			const other = await engine.workers.leaseJob(b.workerId);
 			expect(other?.stepRunId).not.toBe(job.stepRunId);
 		}
 	});
@@ -159,19 +173,19 @@ describe("leasing", () => {
 		const job = await leaseFor(a.workerId, runId);
 
 		clockMs += 20_000;
-		const beat = await engine.heartbeat(job.stepRunId, a.workerId);
+		const beat = await engine.workers.heartbeat({ stepRunId: job.stepRunId, workerId: a.workerId });
 		expect(new Date(beat.leaseExpiresAt).getTime()).toBe(clockMs + LEASE_SECONDS * 1000);
 		expect(beat.cancelRequested).toBe(false);
-		await expect(engine.heartbeat(job.stepRunId, b.workerId)).rejects.toBeInstanceOf(
-			LeaseLostError,
-		);
+		await expect(
+			engine.workers.heartbeat({ stepRunId: job.stepRunId, workerId: b.workerId }),
+		).rejects.toBeInstanceOf(LeaseLostError);
 	});
 
 	it("appends worker events to the run log", async () => {
 		const { workerId } = await enrolWorker();
 		const { runId } = await queuedRun();
 		const job = await leaseFor(workerId, runId);
-		await engine.recordWorkerEvents(job.stepRunId, workerId, [
+		await engine.workers.recordEvents({ stepRunId: job.stepRunId, workerId }, [
 			{ kind: "agent_message", data: { text: "hello" } },
 			{ kind: "usage", data: usageReport() },
 		]);
@@ -179,9 +193,10 @@ describe("leasing", () => {
 		expect(types).toContain("worker.agent_message");
 		expect(types).toContain("worker.usage");
 		await expect(
-			engine.recordWorkerEvents(job.stepRunId, "00000000-0000-4000-8000-000000000000", [
-				{ kind: "note", data: {} },
-			]),
+			engine.workers.recordEvents(
+				{ stepRunId: job.stepRunId, workerId: "00000000-0000-4000-8000-000000000000" },
+				[{ kind: "note", data: {} }],
+			),
 		).rejects.toBeInstanceOf(LeaseLostError);
 	});
 
@@ -189,11 +204,14 @@ describe("leasing", () => {
 		const { workerId } = await enrolWorker();
 		const { runId } = await queuedRun();
 		const job = await leaseFor(workerId, runId);
-		const result = await engine.finishJob(job.stepRunId, workerId, {
-			status: "completed",
-			outcome: "done",
-			artefacts: [],
-		});
+		const result = await engine.workers.finishJob(
+			{ stepRunId: job.stepRunId, workerId },
+			{
+				status: "completed",
+				outcome: "done",
+				artefacts: [],
+			},
+		);
 		expect(result).toEqual({ applied: true });
 		expect((await runRow(db, runId)).status).toBe("waiting_approval");
 		const { rows } = await db.query("select end_reason from job_lease where step_run_id = $1", [
@@ -210,7 +228,7 @@ describe("missed heartbeats", () => {
 		const first = await leaseFor(workerId, runId);
 
 		clockMs += LEASE_SECONDS * 1000 + 1;
-		expect(await engine.expireLeases()).toBeGreaterThanOrEqual(1);
+		expect(await engine.workers.expireLeases()).toBeGreaterThanOrEqual(1);
 
 		const [one, two] = await steps(db, runId);
 		expect(one?.status).toBe("failed");
@@ -219,11 +237,14 @@ describe("missed heartbeats", () => {
 
 		// The old holder lost its lease; its late report must change nothing.
 		await expect(
-			engine.finishJob(first.stepRunId, workerId, {
-				status: "completed",
-				outcome: "done",
-				artefacts: [],
-			}),
+			engine.workers.finishJob(
+				{ stepRunId: first.stepRunId, workerId },
+				{
+					status: "completed",
+					outcome: "done",
+					artefacts: [],
+				},
+			),
 		).rejects.toBeInstanceOf(LeaseLostError);
 
 		// The retry is leasable after its backoff (1 s, real time: pg-boss owns startAfter).
@@ -237,10 +258,10 @@ describe("missed heartbeats", () => {
 		const { runId } = await queuedRun();
 		await leaseFor(workerId, runId);
 		clockMs += LEASE_SECONDS * 1000 + 1;
-		await engine.expireLeases();
+		await engine.workers.expireLeases();
 		await leaseFor(workerId, runId);
 		clockMs += LEASE_SECONDS * 1000 + 1;
-		await engine.expireLeases();
+		await engine.workers.expireLeases();
 
 		expect(await runRow(db, runId)).toMatchObject({ status: "failed" });
 		expect((await currentStep(db, runId)).status).toBe("failed");
@@ -251,9 +272,9 @@ describe("missed heartbeats", () => {
 		const { runId } = await queuedRun();
 		const job = await leaseFor(workerId, runId);
 		clockMs += LEASE_SECONDS * 1000 - 1000;
-		await engine.heartbeat(job.stepRunId, workerId);
+		await engine.workers.heartbeat({ stepRunId: job.stepRunId, workerId });
 		clockMs += LEASE_SECONDS * 1000 - 1000;
-		await engine.expireLeases();
+		await engine.workers.expireLeases();
 		expect((await currentStep(db, runId)).status).toBe("running");
 	});
 });
@@ -264,9 +285,9 @@ describe("revocation", () => {
 		const { runId } = await queuedRun();
 		const job = await leaseFor(workerId, runId);
 
-		await engine.revokeWorker(workerId, operator);
+		await engine.workers.revoke(workerId, operator);
 
-		expect(await engine.authenticateWorker(token)).toBeNull();
+		expect(await engine.workers.authenticate(token)).toBeNull();
 		const [one, two] = await steps(db, runId);
 		expect(one?.status).toBe("failed");
 		expect(two?.status).toBe("queued");
@@ -278,10 +299,10 @@ describe("revocation", () => {
 
 	it("is safe to repeat and rejects an unknown worker", async () => {
 		const { workerId } = await enrolWorker();
-		await engine.revokeWorker(workerId, operator);
-		await engine.revokeWorker(workerId, operator);
+		await engine.workers.revoke(workerId, operator);
+		await engine.workers.revoke(workerId, operator);
 		await expect(
-			engine.revokeWorker("00000000-0000-4000-8000-000000000000", operator),
+			engine.workers.revoke("00000000-0000-4000-8000-000000000000", operator),
 		).rejects.toThrow(/no worker/);
 	});
 });
@@ -292,20 +313,22 @@ describe("cancel", () => {
 		const { runId } = await queuedRun();
 		const job = await leaseFor(workerId, runId);
 
-		await engine.cancelRun(runId, "operator asked", operator);
+		await engine.runs.cancel(runId, "operator asked", operator);
 		expect((await runRow(db, runId)).status).toBe("cancelling");
-		expect((await engine.heartbeat(job.stepRunId, workerId)).cancelRequested).toBe(true);
+		expect(
+			(await engine.workers.heartbeat({ stepRunId: job.stepRunId, workerId })).cancelRequested,
+		).toBe(true);
 
-		await engine.finishJob(job.stepRunId, workerId, { status: "cancelled" });
+		await engine.workers.finishJob({ stepRunId: job.stepRunId, workerId }, { status: "cancelled" });
 		expect((await runRow(db, runId)).status).toBe("cancelled");
 	});
 
 	it("drops a queued job whose run was cancelled before any worker took it", async () => {
 		const { workerId } = await enrolWorker();
 		const { runId } = await queuedRun();
-		await engine.cancelRun(runId, "never mind", operator);
+		await engine.runs.cancel(runId, "never mind", operator);
 		// Cancelling withdraws the job; a worker polling now must not receive this run.
-		const got = await engine.leaseJob(workerId);
+		const got = await engine.workers.leaseJob(workerId);
 		expect(got?.runId).not.toBe(runId);
 	});
 });
@@ -321,14 +344,17 @@ describe("concurrent lease paths", () => {
 			const job = await leaseFor(workerId, runId);
 			clockMs += LEASE_SECONDS * 1000 + 1;
 			const settled = await Promise.allSettled([
-				engine.expireLeases(),
-				engine.finishJob(job.stepRunId, workerId, {
-					status: "completed",
-					outcome: "done",
-					artefacts: [],
-				}),
-				engine.cancelRun(runId, "race", operator),
-				engine.revokeWorker(workerId, operator),
+				engine.workers.expireLeases(),
+				engine.workers.finishJob(
+					{ stepRunId: job.stepRunId, workerId },
+					{
+						status: "completed",
+						outcome: "done",
+						artefacts: [],
+					},
+				),
+				engine.runs.cancel(runId, "race", operator),
+				engine.workers.revoke(workerId, operator),
 			]);
 			for (const r of settled) {
 				if (r.status === "rejected") {
@@ -351,7 +377,7 @@ describe("usage records", () => {
 		const { workerId } = await enrolWorker();
 		const { runId } = await queuedRun();
 		const job = await leaseFor(workerId, runId);
-		await engine.recordWorkerEvents(job.stepRunId, workerId, [
+		await engine.workers.recordEvents({ stepRunId: job.stepRunId, workerId }, [
 			{ kind: "usage", data: usageReport() },
 		]);
 		const { rows } = await db.query("select * from usage_record where step_run_id = $1", [
@@ -376,9 +402,10 @@ describe("usage records", () => {
 		const { runId } = await queuedRun();
 		const job = await leaseFor(workerId, runId);
 		await expect(
-			engine.recordWorkerEvents(job.stepRunId, "00000000-0000-4000-8000-000000000000", [
-				{ kind: "usage", data: usageReport() },
-			]),
+			engine.workers.recordEvents(
+				{ stepRunId: job.stepRunId, workerId: "00000000-0000-4000-8000-000000000000" },
+				[{ kind: "usage", data: usageReport() }],
+			),
 		).rejects.toBeInstanceOf(LeaseLostError);
 		const { rows } = await db.query("select 1 from usage_record where step_run_id = $1", [
 			job.stepRunId,
@@ -395,11 +422,14 @@ describe("paused jobs", () => {
 
 		const resumeAt = new Date(clockMs + 2 * 3600_000).toISOString();
 		expect(
-			await engine.finishJob(first.stepRunId, workerId, {
-				status: "paused",
-				resumeAt,
-				reason: "Pro usage limit reached",
-			}),
+			await engine.workers.finishJob(
+				{ stepRunId: first.stepRunId, workerId },
+				{
+					status: "paused",
+					resumeAt,
+					reason: "Pro usage limit reached",
+				},
+			),
 		).toEqual({ applied: true });
 
 		const [paused, next] = await steps(db, runId);
@@ -419,11 +449,14 @@ describe("paused jobs", () => {
 		// The retry budget (max 1) is intact: a failure after the pause still gets its retry.
 		await db.query("update pgboss.job set start_after = now() where id = $1", [next?.id]);
 		const second = await leaseFor(workerId, runId);
-		await engine.finishJob(second.stepRunId, workerId, {
-			status: "failed",
-			error: "boom",
-			retryable: true,
-		});
+		await engine.workers.finishJob(
+			{ stepRunId: second.stepRunId, workerId },
+			{
+				status: "failed",
+				error: "boom",
+				retryable: true,
+			},
+		);
 		const attempts = await steps(db, runId);
 		expect(attempts.map((a) => a.status)).toEqual(["paused", "failed", "queued"]);
 		expect((await runRow(db, runId)).status).toBe("running");
@@ -433,11 +466,14 @@ describe("paused jobs", () => {
 		const { workerId } = await enrolWorker();
 		const { runId } = await queuedRun();
 		const job = await leaseFor(workerId, runId);
-		await engine.finishJob(job.stepRunId, workerId, {
-			status: "paused",
-			resumeAt: new Date(clockMs - 3600_000).toISOString(),
-			reason: "limit",
-		});
+		await engine.workers.finishJob(
+			{ stepRunId: job.stepRunId, workerId },
+			{
+				status: "paused",
+				resumeAt: new Date(clockMs - 3600_000).toISOString(),
+				reason: "limit",
+			},
+		);
 		const [, next] = await steps(db, runId);
 		const queued = await agentJob(db, next?.id as string);
 		expect((queued?.start_after.getTime() ?? 0) - Date.now()).toBeGreaterThan(30_000);
@@ -447,22 +483,28 @@ describe("paused jobs", () => {
 		const { workerId } = await enrolWorker();
 		const { runId } = await queuedRun();
 		const first = await leaseFor(workerId, runId);
-		await engine.finishJob(first.stepRunId, workerId, {
-			status: "paused",
-			resumeAt: new Date(clockMs + 3600_000).toISOString(),
-			reason: "Subscription usage limit reached",
-		});
+		await engine.workers.finishJob(
+			{ stepRunId: first.stepRunId, workerId },
+			{
+				status: "paused",
+				resumeAt: new Date(clockMs + 3600_000).toISOString(),
+				reason: "Subscription usage limit reached",
+			},
+		);
 		const [, queued] = await steps(db, runId);
 
 		// Time passes: the queue releases the job at its start time.
 		await db.query("update pgboss.job set start_after = now() where id = $1", [queued?.id]);
 		const second = await leaseFor(workerId, runId);
 		expect(second.attempt).toBe(2);
-		await engine.finishJob(second.stepRunId, workerId, {
-			status: "completed",
-			outcome: "done",
-			artefacts: [],
-		});
+		await engine.workers.finishJob(
+			{ stepRunId: second.stepRunId, workerId },
+			{
+				status: "completed",
+				outcome: "done",
+				artefacts: [],
+			},
+		);
 
 		expect((await steps(db, runId)).map((s) => `${s.step_key}:${s.attempt}:${s.status}`)).toEqual([
 			"draft:1:paused",
@@ -481,11 +523,14 @@ describe("paused jobs", () => {
 		const { workerId } = await enrolWorker();
 		const { runId } = await queuedRun();
 		const job = await leaseFor(workerId, runId);
-		await engine.finishJob(job.stepRunId, workerId, {
-			status: "paused",
-			resumeAt,
-			reason: "limit",
-		});
+		await engine.workers.finishJob(
+			{ stepRunId: job.stepRunId, workerId },
+			{
+				status: "paused",
+				resumeAt,
+				reason: "limit",
+			},
+		);
 		const [, next] = await steps(db, runId);
 		const queued = await agentJob(db, next?.id as string);
 		const waited = ((queued?.start_after.getTime() ?? 0) - Date.now()) / 1000;
@@ -494,11 +539,9 @@ describe("paused jobs", () => {
 	});
 
 	it("ends a cancelling run instead of requeueing", async () => {
-		const { workerId } = await enrolWorker();
-		const { runId } = await queuedRun();
-		const job = await leaseFor(workerId, runId);
-		await engine.cancelRun(runId, "stop", operator);
-		await engine.finishJob(job.stepRunId, workerId, { status: "paused", reason: "limit" });
+		const { runId, holder } = await heldStep();
+		await engine.runs.cancel(runId, "stop", operator);
+		await engine.workers.finishJob(holder, { status: "paused", reason: "limit" });
 		expect((await runRow(db, runId)).status).toBe("cancelled");
 		expect((await steps(db, runId)).map((s) => s.status)).toEqual(["cancelled"]);
 	});
@@ -512,10 +555,8 @@ describe("tool approvals", () => {
 	};
 
 	it("creates a pending sensitive_permission approval tied to the run and audited", async () => {
-		const { workerId } = await enrolWorker();
-		const { runId } = await queuedRun();
-		const job = await leaseFor(workerId, runId);
-		const status = await engine.requestToolApproval(job.stepRunId, workerId, request);
+		const { runId, holder } = await heldStep();
+		const status = await engine.approvals.requestTool(holder, request);
 		expect(status).toMatchObject({ status: "pending", decisionReason: null });
 
 		const { rows } = await db.query("select * from approval where id = $1", [status.approvalId]);
@@ -534,12 +575,10 @@ describe("tool approvals", () => {
 	});
 
 	it("shows the operator's decision to the requesting step, and the step keeps running", async () => {
-		const { workerId } = await enrolWorker();
-		const { runId } = await queuedRun();
-		const job = await leaseFor(workerId, runId);
-		const { approvalId } = await engine.requestToolApproval(job.stepRunId, workerId, request);
-		await engine.decideApproval(approvalId, { decision: "approved", reason: "fine" }, operator);
-		expect(await engine.getToolApproval(job.stepRunId, workerId, approvalId)).toEqual({
+		const { runId, holder } = await heldStep();
+		const { approvalId } = await engine.approvals.requestTool(holder, request);
+		await engine.approvals.decide(approvalId, { decision: "approved", reason: "fine" }, operator);
+		expect(await engine.approvals.getTool(holder, approvalId)).toEqual({
 			approvalId,
 			status: "approved",
 			decisionReason: "fine",
@@ -553,23 +592,24 @@ describe("tool approvals", () => {
 		const { runId } = await queuedRun();
 		const job = await leaseFor(workerId, runId);
 		await expect(
-			engine.requestToolApproval(job.stepRunId, other.workerId, request),
+			engine.approvals.requestTool({ stepRunId: job.stepRunId, workerId: other.workerId }, request),
 		).rejects.toBeInstanceOf(LeaseLostError);
 
 		const run2 = await queuedRun();
 		const job2 = await leaseFor(workerId, run2.runId);
-		const { approvalId } = await engine.requestToolApproval(job2.stepRunId, workerId, request);
-		await expect(engine.getToolApproval(job.stepRunId, workerId, approvalId)).rejects.toThrow(
-			/no approval/,
+		const { approvalId } = await engine.approvals.requestTool(
+			{ stepRunId: job2.stepRunId, workerId },
+			request,
 		);
+		await expect(
+			engine.approvals.getTool({ stepRunId: job.stepRunId, workerId }, approvalId),
+		).rejects.toThrow(/no approval/);
 	});
 
 	it("cancels the pending request when the step ends", async () => {
-		const { workerId } = await enrolWorker();
-		const { runId } = await queuedRun();
-		const job = await leaseFor(workerId, runId);
-		const { approvalId } = await engine.requestToolApproval(job.stepRunId, workerId, request);
-		await engine.finishJob(job.stepRunId, workerId, {
+		const { holder } = await heldStep();
+		const { approvalId } = await engine.approvals.requestTool(holder, request);
+		await engine.workers.finishJob(holder, {
 			status: "completed",
 			outcome: "done",
 			artefacts: [],
@@ -579,15 +619,11 @@ describe("tool approvals", () => {
 	});
 
 	it("reports an unanswered request as expired once its time is up", async () => {
-		const { workerId } = await enrolWorker();
-		const { runId } = await queuedRun();
-		const job = await leaseFor(workerId, runId);
-		const { approvalId } = await engine.requestToolApproval(job.stepRunId, workerId, request);
+		const { holder } = await heldStep();
+		const { approvalId } = await engine.approvals.requestTool(holder, request);
 		await db.query("update approval set expires_at = now() - interval '1 second' where id = $1", [
 			approvalId,
 		]);
-		expect((await engine.getToolApproval(job.stepRunId, workerId, approvalId)).status).toBe(
-			"expired",
-		);
+		expect((await engine.approvals.getTool(holder, approvalId)).status).toBe("expired");
 	});
 });
