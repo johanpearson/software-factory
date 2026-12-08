@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { analyse } from "../src/analyse.ts";
 
+type CloseSearch = { source: string; closeDuplicates: boolean };
+
+function duplicatesOf(code: CloseSearch & { kind: "block" | "outline" }) {
+	return analyse("x.ts", code.source, code).duplicates.filter((d) => d.kind === code.kind);
+}
+
 describe("callers", () => {
 	it("counts the other functions that use a function by name, including this.method()", () => {
 		const { functions } = analyse(
@@ -138,8 +144,7 @@ describe("close duplicate search for source files", () => {
 	}`;
 	const near = `${run({ name: "a", last: "return row.ownerId;" })}
 ${run({ name: "b", last: "return [row.ownerId, row.name].join(',');" })}`;
-	const blocks = (code: { source: string; closeDuplicates: boolean }) =>
-		analyse("x.ts", code.source, code).duplicates.filter((d) => d.kind === "block");
+	const blocks = (code: CloseSearch) => duplicatesOf({ kind: "block", ...code });
 
 	it("finds a run of statements copied with one statement changed", () => {
 		expect(blocks({ source: near, closeDuplicates: true }).map((d) => [d.name, d.line])).toEqual([
@@ -188,5 +193,47 @@ describe("cyclomatic complexity with nested functions", () => {
 			['describe("x")', 2, false],
 			['describe("x") › it("y")', 2, false],
 		]);
+	});
+});
+
+describe("functions with the same outline", () => {
+	// Ten lines each: a call with a callback, the way two command methods are alike but not equal.
+	const method = (code: { name: string; fields: string }) => `	${code.name}(id, input, actor) {
+		this.check(id);
+		this.check(actor);
+		this.log("start");
+		this.log("more");
+		this.log("again");
+		return this.run(id, actor, () => ({
+			id,
+			${code.fields}
+		}));
+	}`;
+	const pair = (fields: { second: string }) =>
+		`class C {
+${method({ name: "complete", fields: "outcome: input.outcome, output: input.output" })}
+${method({ name: "fail", fields: fields.second })}
+}`;
+	const outlines = (code: CloseSearch) => duplicatesOf({ kind: "outline", ...code });
+
+	it("finds methods of the same outline and size whose contents differ", () => {
+		const source = pair({ second: "error: input.error, retryable: input.retryable ?? true" });
+		expect(outlines({ source, closeDuplicates: true }).map((d) => d.name)).toEqual(["fail"]);
+		expect(outlines({ source, closeDuplicates: false })).toEqual([]);
+	});
+
+	it("leaves alone functions of the same outline but a very different size", () => {
+		const big = Array.from({ length: 12 }, (_, i) => `p${i}: input.p${i}`).join(", ");
+		expect(outlines({ source: pair({ second: big }), closeDuplicates: true })).toEqual([]);
+	});
+
+	it("ignores functions under ten lines", () => {
+		const short = ({ name }: { name: string }) =>
+			`	${name}(id, input, actor) { return this.run(id, actor, () => ({ id })); }`;
+		const source = `class C {
+${short({ name: "a" })}
+${short({ name: "b" })}
+}`;
+		expect(outlines({ source, closeDuplicates: true })).toEqual([]);
 	});
 });
