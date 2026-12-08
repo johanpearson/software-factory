@@ -14,6 +14,63 @@ export interface RevisionRequest {
 	previousArtefacts: { type: string; repo: string; path: string }[];
 }
 
+/** The step entry (or retry) this step run came from. */
+async function entryOf(db: Db, stepRunId: string) {
+	const [entry] = await db
+		.select({ id: runEvent.id, stepKey: sql<string>`${runEvent.payload}->>'stepKey'` })
+		.from(runEvent)
+		.where(
+			and(
+				eq(runEvent.stepRunId, stepRunId),
+				inArray(runEvent.type, ["step.entered", "step.retry_scheduled"]),
+			),
+		)
+		.orderBy(desc(runEvent.id))
+		.limit(1);
+	return entry;
+}
+
+interface NeighbourQuery {
+	runId: string;
+	type: "approval.decided" | "step.entered";
+	/** `before` finds the nearest earlier event, `after` the nearest later one. */
+	side: "before" | "after";
+	eventId: number;
+}
+
+/** The run's nearest event of one type on one side of another event. */
+async function neighbourEvent({ runId, type, side, eventId }: NeighbourQuery, db: Db) {
+	const before = side === "before";
+	const [found] = await db
+		.select({
+			id: runEvent.id,
+			stepKey: sql<string>`${runEvent.payload}->>'stepKey'`,
+			approvalId: sql<string>`${runEvent.payload}->>'approvalId'`,
+		})
+		.from(runEvent)
+		.where(
+			and(
+				eq(runEvent.runId, runId),
+				eq(runEvent.type, type),
+				before ? lt(runEvent.id, eventId) : gt(runEvent.id, eventId),
+			),
+		)
+		.orderBy(before ? desc(runEvent.id) : asc(runEvent.id))
+		.limit(1);
+	return found;
+}
+
+/** The key of the step the run entered first after the event, if it entered one. */
+async function firstStepAfter(db: Db, after: Pick<NeighbourQuery, "runId" | "eventId">) {
+	const entered = await neighbourEvent({ ...after, type: "step.entered", side: "after" }, db);
+	return entered?.stepKey;
+}
+
+const clipReason = (reason: string): string =>
+	reason.length > MAX_REVISION_REASON_CHARS
+		? `${reason.slice(0, MAX_REVISION_REASON_CHARS)}…`
+		: reason;
+
 /**
  * What the operator asked to change, for the step the run entered because of that request.
  *
@@ -27,59 +84,24 @@ export async function revisionRequestFor(
 	runId: string,
 	stepRunId: string,
 ): Promise<RevisionRequest | null> {
-	const [entry] = await db
-		.select({ id: runEvent.id, stepKey: sql<string>`${runEvent.payload}->>'stepKey'` })
-		.from(runEvent)
-		.where(
-			and(
-				eq(runEvent.stepRunId, stepRunId),
-				inArray(runEvent.type, ["step.entered", "step.retry_scheduled"]),
-			),
-		)
-		.orderBy(desc(runEvent.id))
-		.limit(1);
+	const entry = await entryOf(db, stepRunId);
 	if (!entry) return null;
-
-	const [decided] = await db
-		.select({ id: runEvent.id, approvalId: sql<string>`${runEvent.payload}->>'approvalId'` })
-		.from(runEvent)
-		.where(
-			and(
-				eq(runEvent.runId, runId),
-				eq(runEvent.type, "approval.decided"),
-				lt(runEvent.id, entry.id),
-			),
-		)
-		.orderBy(desc(runEvent.id))
-		.limit(1);
+	const decided = await neighbourEvent(
+		{ runId, type: "approval.decided", side: "before", eventId: entry.id },
+		db,
+	);
 	if (!decided) return null;
 
-	const [firstEntered] = await db
-		.select({ stepKey: sql<string>`${runEvent.payload}->>'stepKey'` })
-		.from(runEvent)
-		.where(
-			and(
-				eq(runEvent.runId, runId),
-				eq(runEvent.type, "step.entered"),
-				gt(runEvent.id, decided.id),
-			),
-		)
-		.orderBy(asc(runEvent.id))
-		.limit(1);
+	const firstStepKey = await firstStepAfter(db, { runId, eventId: decided.id });
 	const [row] = await db
 		.select({ status: approval.status, reason: approval.decisionReason })
 		.from(approval)
 		.where(eq(approval.id, decided.approvalId));
-	if (row?.status !== "changes_requested" || firstEntered?.stepKey !== entry.stepKey) return null;
+	if (row?.status !== "changes_requested" || firstStepKey !== entry.stepKey) return null;
 
-	const reason = row.reason ?? "";
+	const artefacts = await boundArtefacts(db, decided.approvalId);
 	return {
-		reason:
-			reason.length > MAX_REVISION_REASON_CHARS
-				? `${reason.slice(0, MAX_REVISION_REASON_CHARS)}…`
-				: reason,
-		previousArtefacts: (await boundArtefacts(db, decided.approvalId)).map(
-			({ type, repo, path }) => ({ type, repo, path }),
-		),
+		reason: clipReason(row.reason ?? ""),
+		previousArtefacts: artefacts.map(({ type, repo, path }) => ({ type, repo, path })),
 	};
 }
