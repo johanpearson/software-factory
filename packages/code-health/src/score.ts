@@ -42,6 +42,9 @@ export const LIMITS = {
 	brainCallers: 2,
 	brainClassFunctions: 15,
 	cohesionGroups: 1,
+	/** A file's branches across all its functions, and the mean cyclomatic complexity per function. */
+	overallPaths: 25,
+	overallMean: 4,
 	/** A copied function, in syntax-tree nodes. */
 	duplicateNodes: 20,
 	/** A copied block of statements, found from this size (duplication.ts). */
@@ -142,7 +145,29 @@ const FUNCTION_RULES: Record<string, (fn: FunctionMetrics) => Hit> = {
 			: undefined,
 };
 
+/**
+ * The file's conditional logic as a whole: the extra paths in all its outermost functions, and
+ * their mean cyclomatic complexity. A closure counts inside its enclosing named function.
+ */
+function overallComplexity(metrics: FileMetrics): { paths: number; mean: number } {
+	const outer = metrics.functions.filter((fn) => !fn.insideNamed);
+	const paths = outer.reduce((total, fn) => total + fn.cyclomaticTotal - 1, 0);
+	return { paths, mean: outer.length === 0 ? 0 : paths / outer.length + 1 };
+}
+
 const FILE_RULES: Record<string, (metrics: FileMetrics) => Hit> = {
+	// Many moderately complex functions add up to a file that is hard to change, though no single
+	// function trips complex-method. Both limits must be passed, so a long file of simple
+	// functions and a short one with a single branchy function are left to the other rules.
+	"overall-complexity": (m) => {
+		const { paths, mean } = overallComplexity(m);
+		return paths > LIMITS.overallPaths && mean >= LIMITS.overallMean
+			? {
+					penalty: 0.5 + 0.02 * (paths - LIMITS.overallPaths),
+					message: `${paths} branches across the file's functions, mean cyclomatic complexity ${mean.toFixed(1)} (limits ${LIMITS.overallPaths} and ${LIMITS.overallMean})`,
+				}
+			: undefined;
+	},
 	"large-file": (m) =>
 		m.lines > LIMITS.fileLines
 			? {
