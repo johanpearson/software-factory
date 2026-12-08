@@ -37,7 +37,8 @@ afterAll(async () => {
 	await owner?.end();
 });
 
-const as = (who: string) => ({ "x-test-actor": who });
+type Caller = "operator" | "worker";
+const as = (who: Caller) => ({ "x-test-actor": who });
 const newApproval = {
 	kind: "sensitive_permission",
 	risk: "high",
@@ -45,7 +46,7 @@ const newApproval = {
 	reason: "Agent asked for an unlisted host",
 };
 
-async function create(who = "worker") {
+async function create(who: Caller = "worker") {
 	const res = await app.inject({
 		method: "POST",
 		url: "/approvals",
@@ -55,6 +56,14 @@ async function create(who = "worker") {
 	expect(res.statusCode).toBe(201);
 	return ApprovalView.parse(res.json());
 }
+
+const decideAs = (who: Caller, approval: { id: string }, payload: unknown) =>
+	app.inject({
+		method: "POST",
+		url: `/approvals/${approval.id}/decision`,
+		headers: as(who),
+		payload: payload as object,
+	});
 
 describe("approvals API", () => {
 	it("answers 401 without an actor, on every route", async () => {
@@ -90,11 +99,9 @@ describe("approvals API", () => {
 
 	it("lets the operator decide, with a reason", async () => {
 		const created = await create();
-		const res = await app.inject({
-			method: "POST",
-			url: `/approvals/${created.id}/decision`,
-			headers: as("operator"),
-			payload: { decision: "approved", reason: "Known host" },
+		const res = await decideAs("operator", created, {
+			decision: "approved",
+			reason: "Known host",
 		});
 		expect(res.statusCode).toBe(200);
 		expect(DecideApprovalResponse.parse(res.json())).toMatchObject({
@@ -110,11 +117,9 @@ describe("approvals API", () => {
 
 	it("refuses a worker token: 403, and the approval stays pending", async () => {
 		const created = await create();
-		const res = await app.inject({
-			method: "POST",
-			url: `/approvals/${created.id}/decision`,
-			headers: as("worker"),
-			payload: { decision: "approved", reason: "self-approval" },
+		const res = await decideAs("worker", created, {
+			decision: "approved",
+			reason: "self-approval",
 		});
 		expect(res.statusCode).toBe(403);
 		expect((await engine.approvals.get(created.id)).status).toBe("pending");
@@ -128,12 +133,7 @@ describe("approvals API", () => {
 			{ decision: "maybe", reason: "x" },
 			{ decision: "approved", reason: "x", extra: true },
 		]) {
-			const res = await app.inject({
-				method: "POST",
-				url: `/approvals/${created.id}/decision`,
-				headers: as("operator"),
-				payload,
-			});
+			const res = await decideAs("operator", created, payload);
 			expect(res.statusCode, JSON.stringify(payload)).toBe(400);
 		}
 		expect((await engine.approvals.get(created.id)).status).toBe("pending");
@@ -141,15 +141,12 @@ describe("approvals API", () => {
 
 	it("answers 409 for a second decision and 404 for an unknown approval", async () => {
 		const created = await create();
-		const decide = (id: string, decision: string) =>
-			app.inject({
-				method: "POST",
-				url: `/approvals/${id}/decision`,
-				headers: as("operator"),
-				payload: { decision, reason: "x" },
-			});
-		expect((await decide(created.id, "rejected")).statusCode).toBe(200);
-		expect((await decide(created.id, "approved")).statusCode).toBe(409);
-		expect((await decide("00000000-0000-4000-8000-000000000000", "approved")).statusCode).toBe(404);
+		const decide = (approval: { id: string }, decision: string) =>
+			decideAs("operator", approval, { decision, reason: "x" });
+		expect((await decide(created, "rejected")).statusCode).toBe(200);
+		expect((await decide(created, "approved")).statusCode).toBe(409);
+		expect(
+			(await decide({ id: "00000000-0000-4000-8000-000000000000" }, "approved")).statusCode,
+		).toBe(404);
 	});
 });

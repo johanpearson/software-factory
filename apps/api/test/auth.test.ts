@@ -39,6 +39,10 @@ const newApproval = {
 	reason: "Agent asked for an unlisted host",
 };
 
+/** A GET carrying the logged-in browser's cookie, as every page load does. */
+const getAs = (h: Harness, login: { cookie: string }, url: string) =>
+	h.app.inject({ method: "GET", url, headers: { cookie: login.cookie } });
+
 describe("default-deny", () => {
 	it("serves /health without credentials", async () => {
 		const h = await harness();
@@ -82,9 +86,9 @@ describe("login", () => {
 		const before = (await auditActions("operator.login")).length;
 		const login = await h.login();
 		expect(login.res.statusCode).toBe(200);
-		expect(login.setCookie).toMatch(/HttpOnly/i);
-		expect(login.setCookie).toMatch(/SameSite=Strict/i);
-		expect(login.setCookie).toMatch(/Path=\//);
+		for (const attribute of [/HttpOnly/i, /SameSite=Strict/i, /Path=\//]) {
+			expect(login.setCookie).toMatch(attribute);
+		}
 		expect(login.session?.actor).toEqual({ type: "operator", id: "operator" });
 		expect(login.session?.csrfToken.length).toBeGreaterThan(20);
 		expect(await auditActions("operator.login")).toHaveLength(before + 1);
@@ -146,11 +150,7 @@ describe("session", () => {
 	it("returns the session and the CSRF token to a logged-in browser", async () => {
 		const h = await harness();
 		const login = await h.login();
-		const res = await h.app.inject({
-			method: "GET",
-			url: "/auth/session",
-			headers: { cookie: login.cookie },
-		});
+		const res = await getAs(h, login, "/auth/session");
 		expect(res.statusCode).toBe(200);
 		expect(res.json().csrfToken).toBe(login.session?.csrfToken);
 	});
@@ -160,18 +160,12 @@ describe("session", () => {
 		const login = await h.login();
 		for (let i = 0; i < 6; i++) {
 			h.clock.advance(119 * 60_000);
-			const status = (
-				await h.app.inject({ method: "GET", url: "/approvals", headers: { cookie: login.cookie } })
-			).statusCode;
+			const status = (await getAs(h, login, "/approvals")).statusCode;
 			// 6 x 119 min = 11.9 h: still inside 12 h.
 			expect(status).toBe(200);
 		}
 		h.clock.advance(10 * 60_000);
-		const res = await h.app.inject({
-			method: "GET",
-			url: "/approvals",
-			headers: { cookie: login.cookie },
-		});
+		const res = await getAs(h, login, "/approvals");
 		expect(res.statusCode).toBe(401);
 	});
 
@@ -179,11 +173,7 @@ describe("session", () => {
 		const h = await harness();
 		const login = await h.login();
 		h.clock.advance(2 * 3_600_000 + 1000);
-		const res = await h.app.inject({
-			method: "GET",
-			url: "/approvals",
-			headers: { cookie: login.cookie },
-		});
+		const res = await getAs(h, login, "/approvals");
 		expect(res.statusCode).toBe(401);
 	});
 
@@ -194,11 +184,7 @@ describe("session", () => {
 		const out = await h.app.inject({ method: "POST", url: "/auth/logout", headers: login.headers });
 		expect(out.statusCode).toBe(204);
 		expect(String(out.headers["set-cookie"])).toMatch(/Expires=Thu, 01 Jan 1970/);
-		const after = await h.app.inject({
-			method: "GET",
-			url: "/auth/session",
-			headers: { cookie: login.cookie },
-		});
+		const after = await getAs(h, login, "/auth/session");
 		expect(after.statusCode).toBe(401);
 		expect(await auditActions("operator.logout")).toHaveLength(before + 1);
 	});
@@ -234,11 +220,7 @@ describe("CSRF", () => {
 			payload: newApproval,
 		});
 		expect(created.statusCode).toBe(201);
-		const read = await h.app.inject({
-			method: "GET",
-			url: "/approvals",
-			headers: { cookie: login.cookie },
-		});
+		const read = await getAs(h, login, "/approvals");
 		expect(read.statusCode).toBe(200);
 	});
 

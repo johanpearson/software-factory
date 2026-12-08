@@ -1,42 +1,11 @@
-// A committed manifest, ai/workflows/versions.json, maps each `key@version` to the hash of its
-// definition. The engine refuses changed content under a registered version, but only against a
-// database that already holds the old one, so a fresh test database never notices. Comparing
-// against the manifest catches an edit made without raising `version` (#115, #117) at test time.
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+// The engine refuses changed content under a registered version, but only against a database
+// that already holds the old one, so a fresh test database never notices. Comparing against the
+// committed manifest (workflow-manifest.ts) catches an edit made without raising `version`
+// (#115, #117) at test time.
 import { hashDefinition, parseDefinition } from "@factory/engine";
-import { z } from "zod";
 import { demoWorkflows } from "./demo-workflows.ts";
 import { loadWorkflowFiles } from "./workflow-files.ts";
-
-/** `key@version` to the definition's hash. Entries for retired versions stay. */
-export type VersionManifest = Record<string, string>;
-
-const Manifest = z.record(z.string().regex(/^[^@]+@\d+$/), z.string().regex(/^[0-9a-f]{64}$/));
-
-// Code-point order, so the file reads the same whatever the machine's locale.
-const byKey = ([a]: [string, unknown], [b]: [string, unknown]) => (a < b ? -1 : a > b ? 1 : 0);
-
-export function manifestPath(aiDir: string): string {
-	return join(aiDir, "workflows", "versions.json");
-}
-
-/** Reads the manifest. A missing file counts as empty, so the first lock can create it. */
-export function readManifest(path: string): VersionManifest {
-	let text: string;
-	try {
-		text = readFileSync(path, "utf8");
-	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
-		throw err;
-	}
-	return Manifest.parse(JSON.parse(text));
-}
-
-export function writeManifest(path: string, manifest: VersionManifest): void {
-	const sorted = Object.fromEntries(Object.entries(manifest).sort(byKey));
-	writeFileSync(path, `${JSON.stringify(sorted, null, "\t")}\n`);
-}
+import { byKey, manifestPath, readManifest, type VersionManifest } from "./workflow-manifest.ts";
 
 /**
  * Hashes every definition the factory can register: the YAML files and the seed:demo
@@ -94,18 +63,8 @@ export function describeProblems({ changed, missing }: VersionProblems): string 
 	return lines.join("\n");
 }
 
-/** Adds the missing entries. Never rewrites an existing one: a changed hash needs a new version. */
-export function lockManifest(
-	manifest: VersionManifest,
-	current: VersionManifest,
-): { manifest: VersionManifest; added: string[] } {
-	const next = { ...manifest };
-	const added: string[] = [];
-	for (const [id, hash] of Object.entries(current)) {
-		if (next[id] === undefined) {
-			next[id] = hash;
-			added.push(id);
-		}
-	}
-	return { manifest: next, added: added.sort() };
+/** What is wrong with the manifest under `aiDir`, in words; empty when it matches the code. */
+export function manifestProblems(aiDir: string): string {
+	const manifest = readManifest(manifestPath(aiDir));
+	return describeProblems(compareWithManifest(manifest, currentWorkflowHashes(aiDir)));
 }

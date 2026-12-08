@@ -12,7 +12,8 @@ import {
 	SESSION_COOKIE,
 	SessionStore,
 } from "../src/auth/index.ts";
-import { generateTotpSecret, timeStep, totpCode } from "../src/auth/totp.ts";
+import { timeStep, totpCode } from "../src/auth/totp.ts";
+import { generateTotpSecret } from "../src/auth/totp-enrolment.ts";
 
 export const PASSWORD = "a long test passphrase";
 export const TOTP_SECRET = generateTotpSecret();
@@ -29,7 +30,7 @@ export class Clock {
 	/** Moves to a fresh TOTP step (each code is single-use) and returns its code. */
 	freshCode(secret = TOTP_SECRET) {
 		this.advance(60_000);
-		return totpCode(secret, timeStep(this.ms));
+		return totpCode({ secret, step: timeStep(this.date()) });
 	}
 }
 

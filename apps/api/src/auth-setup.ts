@@ -3,7 +3,7 @@
 import { stdin, stdout } from "node:process";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
-import { generateTotpSecret, hashPassword, otpauthUri } from "./auth/index.ts";
+import { enrolTotp, hashPassword } from "./auth/index.ts";
 
 const muted = { on: false };
 const sink = new Writable({
@@ -26,10 +26,10 @@ if (password.length < 16) {
 	process.exit(1);
 }
 
-const secret = generateTotpSecret();
+const { secret, uri } = enrolTotp({ name: "operator", issuer: "software-factory" });
 console.log("\nAdd these to .env (git-ignored; never commit them):\n");
 // Quoted: the hash contains `$`, which dotenv-style loaders may expand.
 console.log(`OPERATOR_PASSWORD_HASH='${await hashPassword(password)}'`);
 console.log(`OPERATOR_TOTP_SECRET=${secret}`);
 console.log("\nAdd the TOTP secret to your authenticator app, by key or by this URI:\n");
-console.log(otpauthUri(secret, "operator", "software-factory"));
+console.log(uri);

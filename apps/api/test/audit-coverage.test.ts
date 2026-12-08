@@ -13,7 +13,7 @@ type Call = {
 	payload: unknown;
 	authenticated: boolean;
 	/** Replaces the operator's headers, for routes called with a worker token. */
-	headers?: Record<string, string>;
+	headers?: Headers;
 };
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -52,27 +52,79 @@ const EXEMPT = new Set([
 	"POST /worker/jobs/:id/events",
 ]);
 
-const CASES: Record<string, (headers: Record<string, string>) => Promise<Call>> = {
+const OPERATOR = { type: "operator", id: "operator" } as const;
+type Headers = Record<string, string>;
+
+async function enrolWorker(operatorHeaders: Headers, name: string) {
+	const code = await h.app.inject({
+		method: "POST",
+		url: "/workers/enrolment-codes",
+		headers: operatorHeaders,
+	});
+	const enrolled = await h.app.inject({
+		method: "POST",
+		url: "/worker/enrol",
+		payload: { code: code.json().code, name },
+	});
+	return enrolled.json() as { workerId: string; token: string };
+}
+
+/** Registers a one-step agent workflow under a fresh key. */
+async function registerWork(): Promise<string> {
+	const key = `audit.${randomUUID().slice(0, 8)}`;
+	await engine.runs.registerDefinition(
+		{
+			key,
+			version: 1,
+			start: "work",
+			steps: {
+				work: {
+					type: "agent_task",
+					role: "product_manager",
+					instructions: "Do it.",
+					next: [{ to: "$succeed" }],
+				},
+			},
+		},
+		OPERATOR,
+	);
+	return key;
+}
+
+async function startRun(): Promise<string> {
+	const key = await registerWork();
+	return (await engine.runs.start({ definitionKey: key }, OPERATOR)).runId;
+}
+
+/** A job leased to a freshly enrolled worker, with that worker's credentials. */
+async function leasedJob(operatorHeaders: Headers, name: string) {
+	const worker = await enrolWorker(operatorHeaders, name);
+	const runId = await startRun();
+	for (let i = 0; i < 100; i++) {
+		const job = await engine.workers.leaseJob(worker.workerId);
+		if (job?.runId === runId) {
+			return { stepRunId: job.stepRunId, headers: { authorization: `Bearer ${worker.token}` } };
+		}
+		await new Promise((r) => setTimeout(r, 100));
+	}
+	throw new Error("job was never queued");
+}
+
+const operatorCall = (url: string, payload?: unknown): Call => ({
+	url,
+	payload,
+	authenticated: true,
+});
+
+const CASES: Record<string, (headers: Headers) => Promise<Call>> = {
 	"POST /auth/login": async () => ({
 		url: "/auth/login",
 		payload: { password: PASSWORD, totpCode: h.clock.freshCode() },
 		authenticated: false,
 	}),
-	"POST /auth/logout": async () => ({
-		url: "/auth/logout",
-		payload: undefined,
-		authenticated: true,
-	}),
-	"POST /approvals": async () => ({
-		url: "/approvals",
-		payload: newApproval,
-		authenticated: true,
-	}),
-	"POST /workers/enrolment-codes": async () => ({
-		url: "/workers/enrolment-codes",
-		payload: undefined,
-		authenticated: true,
-	}),
+	"POST /auth/logout": async () => operatorCall("/auth/logout"),
+	"POST /approvals": async () => operatorCall("/approvals", newApproval),
+	"POST /workers/enrolment-codes": async () => operatorCall("/workers/enrolment-codes"),
 	"POST /worker/enrol": async (headers) => {
 		const code = await h.app.inject({
 			method: "POST",
@@ -86,166 +138,44 @@ const CASES: Record<string, (headers: Record<string, string>) => Promise<Call>> 
 		};
 	},
 	"POST /workers/:id/revoke": async (headers) => {
-		const code = await h.app.inject({ method: "POST", url: "/workers/enrolment-codes", headers });
-		const enrolled = await h.app.inject({
-			method: "POST",
-			url: "/worker/enrol",
-			payload: { code: code.json().code, name: "to-revoke" },
-		});
-		return {
-			url: `/workers/${enrolled.json().workerId}/revoke`,
-			payload: undefined,
-			authenticated: true,
-		};
+		const { workerId } = await enrolWorker(headers, "to-revoke");
+		return operatorCall(`/workers/${workerId}/revoke`);
 	},
 	"POST /worker/jobs/:id/complete": async (headers) => {
-		const code = await h.app.inject({ method: "POST", url: "/workers/enrolment-codes", headers });
-		const enrolled = await h.app.inject({
-			method: "POST",
-			url: "/worker/enrol",
-			payload: { code: code.json().code, name: "completer" },
-		});
-		const key = `audit.${randomUUID().slice(0, 8)}`;
-		await engine.runs.registerDefinition(
-			{
-				key,
-				version: 1,
-				start: "work",
-				steps: {
-					work: {
-						type: "agent_task",
-						role: "product_manager",
-						instructions: "Do it.",
-						next: [{ to: "$succeed" }],
-					},
-				},
-			},
-			{ type: "operator", id: "operator" },
-		);
-		const { runId } = await engine.runs.start(
-			{ definitionKey: key },
-			{ type: "operator", id: "operator" },
-		);
-		let stepRunId: string | undefined;
-		for (let i = 0; i < 100 && !stepRunId; i++) {
-			const job = await engine.workers.leaseJob(enrolled.json().workerId);
-			if (job?.runId === runId) stepRunId = job.stepRunId;
-			else await new Promise((r) => setTimeout(r, 100));
-		}
-		if (!stepRunId) throw new Error("job was never queued");
+		const job = await leasedJob(headers, "completer");
 		return {
-			url: `/worker/jobs/${stepRunId}/complete`,
+			url: `/worker/jobs/${job.stepRunId}/complete`,
 			payload: { status: "completed", outcome: "done" },
 			authenticated: false,
-			headers: { authorization: `Bearer ${enrolled.json().token}` },
+			headers: job.headers,
 		};
 	},
 	"POST /worker/jobs/:id/approvals": async (headers) => {
-		const code = await h.app.inject({ method: "POST", url: "/workers/enrolment-codes", headers });
-		const enrolled = await h.app.inject({
-			method: "POST",
-			url: "/worker/enrol",
-			payload: { code: code.json().code, name: "asker" },
-		});
-		const key = `audit.${randomUUID().slice(0, 8)}`;
-		await engine.runs.registerDefinition(
-			{
-				key,
-				version: 1,
-				start: "work",
-				steps: {
-					work: {
-						type: "agent_task",
-						role: "product_manager",
-						instructions: "Do it.",
-						next: [{ to: "$succeed" }],
-					},
-				},
-			},
-			{ type: "operator", id: "operator" },
-		);
-		const { runId } = await engine.runs.start(
-			{ definitionKey: key },
-			{ type: "operator", id: "operator" },
-		);
-		let stepRunId: string | undefined;
-		for (let i = 0; i < 100 && !stepRunId; i++) {
-			const job = await engine.workers.leaseJob(enrolled.json().workerId);
-			if (job?.runId === runId) stepRunId = job.stepRunId;
-			else await new Promise((r) => setTimeout(r, 100));
-		}
-		if (!stepRunId) throw new Error("job was never queued");
+		const job = await leasedJob(headers, "asker");
 		return {
-			url: `/worker/jobs/${stepRunId}/approvals`,
+			url: `/worker/jobs/${job.stepRunId}/approvals`,
 			payload: { tool: "WebFetch", summary: "fetch https://example.com" },
 			authenticated: false,
-			headers: { authorization: `Bearer ${enrolled.json().token}` },
+			headers: job.headers,
 		};
 	},
-	"POST /runs": async () => {
-		const key = `audit.${randomUUID().slice(0, 8)}`;
-		await engine.runs.registerDefinition(
-			{
-				key,
-				version: 1,
-				start: "work",
-				steps: {
-					work: {
-						type: "agent_task",
-						role: "product_manager",
-						instructions: "Do it.",
-						next: [{ to: "$succeed" }],
-					},
-				},
-			},
-			{ type: "operator", id: "operator" },
-		);
-		return { url: "/runs", payload: { definitionKey: key }, authenticated: true };
-	},
+	"POST /runs": async () => operatorCall("/runs", { definitionKey: await registerWork() }),
 	"POST /runs/:id/archive": async () => {
-		const key = `audit.${randomUUID().slice(0, 8)}`;
-		await engine.runs.registerDefinition(
-			{
-				key,
-				version: 1,
-				start: "work",
-				steps: {
-					work: {
-						type: "agent_task",
-						role: "product_manager",
-						instructions: "Do it.",
-						next: [{ to: "$succeed" }],
-					},
-				},
-			},
-			{ type: "operator", id: "operator" },
-		);
-		const { runId } = await engine.runs.start(
-			{ definitionKey: key },
-			{ type: "operator", id: "operator" },
-		);
+		const runId = await startRun();
 		// Only a finished run can be archived; no worker is running here, so finish it directly.
 		await owner.query("update workflow_run set status = 'succeeded' where id = $1", [runId]);
-		return { url: `/runs/${runId}/archive`, payload: undefined, authenticated: true };
+		return operatorCall(`/runs/${runId}/archive`);
 	},
-	"POST /ideas": async () => ({
-		url: "/ideas",
-		payload: { title: "Audit me" },
-		authenticated: true,
-	}),
+	"POST /ideas": async () => operatorCall("/ideas", { title: "Audit me" }),
 	"POST /ideas/:id/assessment": async (headers) => {
-		await registerShippedWorkflows(engine, { type: "operator", id: "operator" });
+		await registerShippedWorkflows(engine, OPERATOR);
 		const created = await h.app.inject({
 			method: "POST",
 			url: "/ideas",
 			headers,
 			payload: { title: "Assess me" },
 		});
-		return {
-			url: `/ideas/${created.json().id}/assessment`,
-			payload: undefined,
-			authenticated: true,
-		};
+		return operatorCall(`/ideas/${created.json().id}/assessment`);
 	},
 	"POST /approvals/:id/decision": async (headers) => {
 		const created = await h.app.inject({
@@ -254,11 +184,10 @@ const CASES: Record<string, (headers: Record<string, string>) => Promise<Call>> 
 			headers,
 			payload: newApproval,
 		});
-		return {
-			url: `/approvals/${created.json().id}/decision`,
-			payload: { decision: "approved", reason: "Known host" },
-			authenticated: true,
-		};
+		return operatorCall(`/approvals/${created.json().id}/decision`, {
+			decision: "approved",
+			reason: "Known host",
+		});
 	},
 };
 

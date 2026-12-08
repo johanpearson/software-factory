@@ -11,6 +11,24 @@ export interface ArtefactsDeps {
 	artefacts?: ArtefactContentReader;
 }
 
+type RecordedArtefact = Awaited<ReturnType<WorkflowEngine["runs"]["getArtefact"]>>;
+
+/** The document's text, once its bytes are shown to be the ones that were recorded. */
+async function verifiedContent(
+	reader: ArtefactContentReader,
+	ref: RecordedArtefact,
+): Promise<ArtefactContent> {
+	const bytes = await reader.read(ref);
+	if (!bytes) {
+		throw new ArtefactVerificationError(`${ref.repo}:${ref.path} is not at ${ref.commitSha}`);
+	}
+	// A pinned commit cannot change, so a mismatch means the record or the source is wrong.
+	if (contentHashOf(bytes) !== ref.contentHash) {
+		throw new ArtefactVerificationError(`${ref.repo}:${ref.path} does not match its recorded hash`);
+	}
+	return { ...ref, content: bytes.toString("utf8") };
+}
+
 const IdParams = z.object({ id: z.uuid() });
 
 export function registerArtefactRoutes(app: FastifyInstance, deps: ArtefactsDeps): void {
@@ -25,17 +43,6 @@ export function registerArtefactRoutes(app: FastifyInstance, deps: ArtefactsDeps
 		if (!deps.artefacts) {
 			return reply.code(503).send({ error: "artefacts_unavailable" });
 		}
-		const bytes = await deps.artefacts.read(ref);
-		if (!bytes) {
-			throw new ArtefactVerificationError(`${ref.repo}:${ref.path} is not at ${ref.commitSha}`);
-		}
-		// A pinned commit cannot change, so a mismatch means the record or the source is wrong.
-		if (contentHashOf(bytes) !== ref.contentHash) {
-			throw new ArtefactVerificationError(
-				`${ref.repo}:${ref.path} does not match its recorded hash`,
-			);
-		}
-		const body: ArtefactContent = { ...ref, content: bytes.toString("utf8") };
-		return body;
+		return verifiedContent(deps.artefacts, ref);
 	});
 }

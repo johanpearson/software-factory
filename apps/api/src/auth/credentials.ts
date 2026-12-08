@@ -17,8 +17,15 @@ export async function checkCredentials(
 	policy: CredentialPolicy,
 	attempt: { password: string; totpCode: string },
 ): Promise<number | null> {
-	const passwordOk = await verifyPassword(attempt.password, policy.passwordHash);
-	const matched = verifyTotp(policy.totpSecret, attempt.totpCode, policy.now());
+	const passwordOk = await verifyPassword({
+		password: attempt.password,
+		stored: policy.passwordHash,
+	});
+	const matched = verifyTotp({
+		secret: policy.totpSecret,
+		code: attempt.totpCode,
+		at: new Date(policy.now()),
+	});
 	const step = matched !== null && matched > policy.lastStep ? matched : null;
 	return passwordOk ? step : null;
 }
