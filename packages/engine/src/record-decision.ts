@@ -27,6 +27,13 @@ async function resumeStep(
 	}
 }
 
+/** The verdict the operator approved against, or null: approving a pursue verdict is not an override. */
+function overriddenVerdict(decision: Decision): string | null {
+	if (decision.input.decision !== "approved") return null;
+	const verdict = decision.assessment?.front?.verdict;
+	return verdict === "pursue" ? null : (verdict ?? null);
+}
+
 /** Writes the decision, copies an assessment's outcome to its idea, and resumes the step. */
 export async function recordDecision(
 	ctx: EngineContext,
@@ -37,6 +44,7 @@ export async function recordDecision(
 	const { db } = tx;
 	const { approvalId, input, actor } = decision;
 	const now = new Date();
+	const against = overriddenVerdict(decision);
 	await db
 		.update(approval)
 		.set({
@@ -50,7 +58,14 @@ export async function recordDecision(
 		action: "approval.decided",
 		subjectType: "approval",
 		subjectId: approvalId,
-		data: { decision: input.decision, reason: input.reason, runId: row.runId },
+		data: {
+			decision: input.decision,
+			reason: input.reason,
+			runId: row.runId,
+			// The approval decides and the verdict only recommends, so this is allowed; the audit
+			// trail says it was done.
+			...(against && { againstVerdict: against }),
+		},
 	});
 	if (row.runId) {
 		await event(db, {
