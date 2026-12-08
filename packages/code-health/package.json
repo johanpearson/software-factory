@@ -1,0 +1,13 @@
+{
+	"name": "@factory/code-health",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"health": "node src/cli.ts",
+		"typecheck": "tsc -p tsconfig.json",
+		"test": "vitest run"
+	},
+	"devDependencies": {
+		"oxc-parser": "0.162.0"
+	}
+}
