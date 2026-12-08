@@ -20,6 +20,7 @@ export function toIdeaView(row: typeof idea.$inferSelect): IdeaView {
 		verdict: row.verdict,
 		score: row.score,
 		assessmentRunId: row.assessmentRunId,
+		archivedAt: row.archivedAt?.toISOString() ?? null,
 		createdAt: row.createdAt.toISOString(),
 		updatedAt: row.updatedAt.toISOString(),
 	};

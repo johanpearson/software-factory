@@ -149,3 +149,66 @@ describe("start assessment", () => {
 		).rejects.toThrow(NotFoundError);
 	});
 });
+
+describe("edit idea", () => {
+	it("changes the given fields only and audits which", async () => {
+		const created = await engine.ideas.create(newIdea, operator);
+		const edited = await engine.ideas.edit(created.id, { title: "Tidy the inbox" }, operator);
+		expect(edited).toMatchObject({ title: "Tidy the inbox", tags: ["ops"], status: "captured" });
+		expect(await auditFor("idea.edited", created.id)).toEqual([{ data: { fields: ["title"] } }]);
+	});
+
+	it("locks the text once the assessment has started", async () => {
+		const created = await engine.ideas.create(newIdea, operator);
+		await engine.ideas.startAssessment(created.id, operator);
+		await expect(engine.ideas.edit(created.id, { title: "Too late" }, operator)).rejects.toThrow(
+			IdeaStateError,
+		);
+		expect((await engine.ideas.get(created.id)).title).toBe("Tidy inbox");
+		expect(await auditFor("idea.edited", created.id)).toHaveLength(0);
+	});
+
+	it("refuses a worker and an unknown idea", async () => {
+		const created = await engine.ideas.create(newIdea, operator);
+		await expect(engine.ideas.edit(created.id, { title: "x" }, worker)).rejects.toThrow(
+			ForbiddenError,
+		);
+		await expect(
+			engine.ideas.edit("00000000-0000-4000-8000-000000000000", { title: "x" }, operator),
+		).rejects.toThrow(NotFoundError);
+	});
+});
+
+describe("archive idea", () => {
+	it("hides the idea from the list unless archived are asked for, and audits it", async () => {
+		const created = await engine.ideas.create(newIdea, operator);
+		expect(await engine.ideas.archive(created.id, operator)).toEqual({ applied: true });
+		const ids = async (archived: "hide" | "show") =>
+			(await engine.ideas.list({ archived, limit: 200 })).map((i) => i.id);
+		expect(await ids("hide")).not.toContain(created.id);
+		expect(await ids("show")).toContain(created.id);
+		expect((await engine.ideas.get(created.id)).archivedAt).not.toBeNull();
+		expect(await auditFor("idea.archived", created.id)).toEqual([{ data: { status: "captured" } }]);
+	});
+
+	it("does nothing the second time and writes no second audit event", async () => {
+		const created = await engine.ideas.create(newIdea, operator);
+		await engine.ideas.archive(created.id, operator);
+		expect(await engine.ideas.archive(created.id, operator)).toMatchObject({ applied: false });
+		expect(await auditFor("idea.archived", created.id)).toHaveLength(1);
+	});
+
+	it("refuses an idea that is being assessed", async () => {
+		const created = await engine.ideas.create(newIdea, operator);
+		await engine.ideas.startAssessment(created.id, operator);
+		await expect(engine.ideas.archive(created.id, operator)).rejects.toThrow(IdeaStateError);
+	});
+
+	it("refuses a worker and an unknown idea", async () => {
+		const created = await engine.ideas.create(newIdea, operator);
+		await expect(engine.ideas.archive(created.id, worker)).rejects.toThrow(ForbiddenError);
+		await expect(
+			engine.ideas.archive("00000000-0000-4000-8000-000000000000", operator),
+		).rejects.toThrow(NotFoundError);
+	});
+});

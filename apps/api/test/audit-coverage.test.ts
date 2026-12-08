@@ -167,15 +167,13 @@ const CASES: Record<string, (headers: Headers) => Promise<Call>> = {
 		return operatorCall(`/runs/${runId}/archive`);
 	},
 	"POST /ideas": async () => operatorCall("/ideas", { title: "Audit me" }),
+	"POST /ideas/:id": async (headers) =>
+		operatorCall(`/ideas/${await createIdea(headers)}`, { title: "Edited" }),
+	"POST /ideas/:id/archive": async (headers) =>
+		operatorCall(`/ideas/${await createIdea(headers)}/archive`),
 	"POST /ideas/:id/assessment": async (headers) => {
 		await registerShippedWorkflows(engine, OPERATOR);
-		const created = await h.app.inject({
-			method: "POST",
-			url: "/ideas",
-			headers,
-			payload: { title: "Assess me" },
-		});
-		return operatorCall(`/ideas/${created.json().id}/assessment`);
+		return operatorCall(`/ideas/${await createIdea(headers)}/assessment`);
 	},
 	"POST /approvals/:id/decision": async (headers) => {
 		const created = await h.app.inject({
@@ -190,6 +188,16 @@ const CASES: Record<string, (headers: Headers) => Promise<Call>> = {
 		});
 	},
 };
+
+async function createIdea(headers: Headers): Promise<string> {
+	const created = await h.app.inject({
+		method: "POST",
+		url: "/ideas",
+		headers,
+		payload: { title: "Audit me" },
+	});
+	return created.json().id;
+}
 
 const auditCount = async () =>
 	Number((await owner.query("select count(*) as n from audit_event")).rows[0].n);

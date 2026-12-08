@@ -59,6 +59,9 @@ export const idea = pgTable(
 		score: integer("score"),
 		// The latest assessment run, so the UI can link to it.
 		assessmentRunId: uuid("assessment_run_id").references(() => workflowRun.id),
+		// Set when the operator tidies the idea away. Lists hide archived ideas; the row stays so
+		// audit events and assessment runs still point at something.
+		archivedAt: ts("archived_at"),
 		createdAt: createdAt(),
 		updatedAt: ts("updated_at").notNull().defaultNow(),
 	},
