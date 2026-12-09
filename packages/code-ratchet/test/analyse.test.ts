@@ -49,13 +49,13 @@ describe("cyclomatic complexity", () => {
 		expect(fn.cyclomatic).toBe(7);
 	});
 
-	it("counts throw and each optional chain as the reference tool does, but not ??", () => {
+	it("counts throw and each optional chain as a path, but not ??", () => {
 		// 1 + if + ?. chain + throw
 		expect(only("function f(a) { if (a?.b?.c) throw a; return a ?? 1; }").cyclomatic).toBe(4);
 	});
 });
 
-describe("nesting and bumpy road", () => {
+describe("nesting and nested blocks", () => {
 	it("reports the deepest nesting, with else-if at the level of its if", () => {
 		const fn = only(`function f(a) {
 			if (a) { if (a) {} } else if (a) { while (a) { if (a) {} } }
@@ -63,14 +63,14 @@ describe("nesting and bumpy road", () => {
 		expect(fn.maxNesting).toBe(3);
 	});
 
-	it("counts top-level statements that nest two deep as bumps", () => {
+	it("counts top-level statements that nest two deep as nestedBlocks", () => {
 		const fn = only(`function f(a) {
 			if (a) { if (a) {} }
 			const b = 1;
 			for (;;) { while (a) {} }
 			if (a) {}
 		}`);
-		expect(fn.bumps).toBe(2);
+		expect(fn.nestedBlocks).toBe(2);
 	});
 });
 

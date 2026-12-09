@@ -34,7 +34,7 @@ describe("parseNameStatus", () => {
 
 describe("changedFiles against a real repository", () => {
 	it("follows renames and counts untracked files as new", () => {
-		const root = mkdtempSync(join(tmpdir(), "health-git-"));
+		const root = mkdtempSync(join(tmpdir(), "ratchet-git-"));
 		const run = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" });
 		run("init", "-q", "-b", "main");
 		run("config", "user.email", "test@example.invalid");

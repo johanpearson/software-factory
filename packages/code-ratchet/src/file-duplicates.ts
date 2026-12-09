@@ -83,11 +83,11 @@ function similarFunctions({ found, lineOf }: DuplicateSearch): Located[] {
 }
 
 /**
- * Calibrated on `engine.ts` against an external code-health tool's list of 33 duplicated
- * functions there (2026-12-08, #152). Comparing only the function's outline (its parameters,
- * return type and body) and its size band finds 16 of them, with 4 it does not list; comparing
- * one level deeper finds 9. With no size band, the outline alone found 23 but flagged unrelated
- * functions across the repo (`findDuplicates` "repeats" `lineIndex`).
+ * Tuned on `engine.ts` (#152), where functions such as `completeStep` and `failStep` were
+ * written from the same template. Comparing the function's outline (its parameters, return type
+ * and body, one level down) with its size band pairs them; comparing a level deeper misses most.
+ * With no size band, the outline alone flagged unrelated functions across the repo
+ * (`findDuplicates` "repeats" `lineIndex`).
  */
 const SIMILAR_MIN_LINES = 10;
 const SIMILAR_DEPTH = 1;

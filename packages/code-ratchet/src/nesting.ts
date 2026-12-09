@@ -25,7 +25,7 @@ export function levelOfChild(node: Node, child: Node, depth: number): number {
 	return isElseIf(node, child) ? depth : levelInside(node, depth);
 }
 
-export function countBumps(body: Node): number {
+export function countNestedBlocks(body: Node): number {
 	if (body.type !== "BlockStatement") return 0;
 	return (body.body as Node[]).filter((statement) => nestingDepth(statement, 0) >= 2).length;
 }

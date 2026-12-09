@@ -1,12 +1,12 @@
-// `pnpm health`: checks that this change makes no file's code health worse (ADR 0011).
-//   pnpm health          score changed files against where the branch left main; exit 1 on a problem
-//   pnpm health --list   also list every file below 10, worst first
-// Settings come from `code-health.config.json` at the repo root, if there is one (config.ts). The
-// base is `origin/main` unless the file or HEALTH_BASE names another ref.
+// `pnpm ratchet`: checks that this change makes no file's score worse (ADR 0011).
+//   pnpm ratchet          score changed files against where the branch left main; exit 1 on a problem
+//   pnpm ratchet --list   also list every file below 10, worst first
+// Settings come from `code-ratchet.config.json` at the repo root, if there is one (config.ts). The
+// base is `origin/main` unless the file or RATCHET_BASE names another ref.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type CodebaseScore, type CodebaseScores, scoreCodebase } from "./codebase.ts";
-import { ConfigError, type HealthConfig, loadConfig } from "./config.ts";
+import { ConfigError, loadConfig, type RatchetConfig } from "./config.ts";
 import {
 	changedFiles,
 	findRepoRoot,
@@ -28,7 +28,7 @@ const ref = config.base;
 // pnpm passes a `--` separator through to the script, so look for the flag anywhere.
 const list = process.argv.slice(2).includes("--list");
 
-function readConfig(): HealthConfig {
+function readConfig(): RatchetConfig {
 	try {
 		return loadConfig({ root, env: process.env });
 	} catch (err) {
@@ -115,7 +115,7 @@ function codebaseAt(base: Revision): CodebaseScores {
 const base = mergeBase(repo, ref);
 if (!base) {
 	console.error(
-		`Cannot find ${ref} to compare with. Run \`git fetch origin main\`, or set HEALTH_BASE.`,
+		`Cannot find ${ref} to compare with. Run \`git fetch origin main\`, or set RATCHET_BASE.`,
 	);
 	process.exit(2);
 }
@@ -129,8 +129,8 @@ printCodebase("Codebase", codebaseNow());
 if (list) printCodebase(`Codebase at ${ref}`, codebaseAt(base));
 const summary = `${checked.length} changed file(s) checked against ${ref}; ${below.length} file(s) in the repo below ${threshold}.`;
 if (problems.length > 0) {
-	console.error(`\nCode health: ${problems.length} file(s) failed. ${summary}`);
+	console.error(`\nCode ratchet: ${problems.length} file(s) failed. ${summary}`);
 	process.exitCode = 1;
 } else {
-	console.log(`Code health: no file got worse. ${summary}`);
+	console.log(`Code ratchet: no file got worse. ${summary}`);
 }

@@ -7,7 +7,7 @@ import { isScored, isTest } from "../src/source.ts";
 import type { RepoPath, RepoRoot } from "../src/types.ts";
 
 function repoWith(config?: string): RepoRoot {
-	const root = mkdtempSync(join(tmpdir(), "health-config-")) as RepoRoot;
+	const root = mkdtempSync(join(tmpdir(), "ratchet-config-")) as RepoRoot;
 	if (config !== undefined) writeFileSync(join(root, CONFIG_FILE), config);
 	return root;
 }
@@ -43,10 +43,10 @@ describe("loadConfig", () => {
 		expect(load(JSON.stringify({ base: "origin/trunk" })).base).toBe("origin/trunk");
 	});
 
-	it("lets HEALTH_BASE win over the file's base", () => {
+	it("lets RATCHET_BASE win over the file's base", () => {
 		const config = JSON.stringify({ base: "origin/trunk" });
-		expect(load(config, { HEALTH_BASE: "v1.0" }).base).toBe("v1.0");
-		expect(load(undefined, { HEALTH_BASE: "v1.0" }).base).toBe("v1.0");
+		expect(load(config, { RATCHET_BASE: "v1.0" }).base).toBe("v1.0");
+		expect(load(undefined, { RATCHET_BASE: "v1.0" }).base).toBe("v1.0");
 	});
 
 	it.each([

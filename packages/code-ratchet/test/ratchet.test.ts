@@ -3,7 +3,7 @@ import { type Change, checkChanges } from "../src/ratchet.ts";
 import type { RepoPath } from "../src/types.ts";
 
 const finding = {
-	rule: "complex-method",
+	rule: "cognitive-complexity",
 	line: 7,
 	message: "f: cognitive complexity 20",
 	penalty: 0.75,

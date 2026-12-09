@@ -1,10 +1,10 @@
 # ADR 0012 — The engine's public API is five facades
 
-**Status:** Proposed · **Date:** 2026-12-08 · Follows [ADR 0011](0011-code-health-gate.md); see issue #164
+**Status:** Proposed · **Date:** 2026-12-08 · Follows [ADR 0011](0011-code-ratchet-gate.md); see issue #164
 
 ## Context
 
-`WorkflowEngine` had about 34 public methods in one class. Every method was a one-line call into a module such as `start-run.ts` or `job-lease.ts`, so the class held no logic. It still scored 8.43 on `many-functions` (limit 30). Each route file in `apps/api` already used only one cluster of those methods.
+`WorkflowEngine` had about 34 public methods in one class. Every method was a one-line call into a module such as `start-run.ts` or `job-lease.ts`, so the class held no logic. It still scored 8.43 on `function-count` (limit 30). Each route file in `apps/api` already used only one cluster of those methods.
 
 ## Decision
 
@@ -20,7 +20,7 @@
 
 - `src/index.ts` stays the package's only public entry. Callers still hold one `engine` object.
 - Redundant prefixes are dropped (`runs.start`, not `runs.startRun`). Behaviour does not change.
-- The worker-facing commands that name a step and its worker (`heartbeat`, `recordEvents`, `finishJob`, `requestTool`, `getTool`) take one `StepHolder` (`{ stepRunId, workerId }`) instead of two positional strings. The internal modules already took that shape, and the health gate counts the positional strings as primitive obsession.
+- The worker-facing commands that name a step and its worker (`heartbeat`, `recordEvents`, `finishJob`, `requestTool`, `getTool`) take one `StepHolder` (`{ stepRunId, workerId }`) instead of two positional strings. The internal modules already took that shape, and the ratchet counts the positional strings as primitive parameters.
 - The old flat methods are removed, with no deprecated aliases. Route files narrow the engine with `Pick<WorkflowEngine, "runs">` and so on.
 
 ## Consequences

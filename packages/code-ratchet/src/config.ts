@@ -1,4 +1,4 @@
-// What a project tells `pnpm health`: which folders to score, which files are source and which
+// What a project tells `pnpm ratchet`: which folders to score, which files are source and which
 // are tests, the score a new file must reach, and the ref to compare with. Everything here has a
 // default, so a project without a config file gets the settings this repo was built with.
 import { readFileSync } from "node:fs";
@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { asRevision, type RepoPath, type RepoRoot, type Revision } from "./types.ts";
 
-export const CONFIG_FILE = "code-health.config.json";
+export const CONFIG_FILE = "code-ratchet.config.json";
 
 /** Which files are scored, and which of those are tests. Paths are relative to the repo root. */
 export interface FileRules {
@@ -14,7 +14,7 @@ export interface FileRules {
 	test: RegExp;
 }
 
-export interface HealthConfig {
+export interface RatchetConfig {
 	roots: RepoPath[];
 	files: FileRules;
 	/** A new file must score at least this; only a file with no findings scores 10. */
@@ -22,7 +22,7 @@ export interface HealthConfig {
 	base: Revision;
 }
 
-export const DEFAULT_CONFIG: HealthConfig = {
+export const DEFAULT_CONFIG: RatchetConfig = {
 	roots: ["apps", "packages", "scripts"] as RepoPath[],
 	files: {
 		source: /\.(ts|tsx|mjs)$/,
@@ -55,7 +55,7 @@ const ConfigFile = z.strictObject({
 });
 
 /** Fills the defaults in under a parsed config file; throws a ConfigError if it is not valid. */
-export function parseConfig(raw: unknown): HealthConfig {
+export function parseConfig(raw: unknown): RatchetConfig {
 	const parsed = ConfigFile.safeParse(raw);
 	if (!parsed.success) {
 		throw new ConfigError(`${CONFIG_FILE} is not valid:\n${z.prettifyError(parsed.error)}`);
@@ -89,12 +89,12 @@ function readConfigFile(root: RepoRoot): unknown {
 
 export interface ConfigSource {
 	root: RepoRoot;
-	/** `HEALTH_BASE`, when set, wins over the file's `base`. */
+	/** `RATCHET_BASE`, when set, wins over the file's `base`. */
 	env: Record<string, string | undefined>;
 }
 
 /** Reads the config file at the repo root, if there is one. */
-export function loadConfig({ root, env }: ConfigSource): HealthConfig {
+export function loadConfig({ root, env }: ConfigSource): RatchetConfig {
 	const config = parseConfig(readConfigFile(root));
-	return env.HEALTH_BASE ? { ...config, base: asRevision(env.HEALTH_BASE) } : config;
+	return env.RATCHET_BASE ? { ...config, base: asRevision(env.RATCHET_BASE) } : config;
 }

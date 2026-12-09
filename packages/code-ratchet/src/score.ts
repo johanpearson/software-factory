@@ -30,7 +30,7 @@ export const LIMITS = {
 	functionSpan: 70,
 	nesting: 3,
 	params: 4,
-	bumps: 1,
+	nestedBlocks: 1,
 	conditionOperators: 2,
 	stringParamsMin: 6,
 	stringShare: 0.5,
@@ -39,8 +39,8 @@ export const LIMITS = {
 	fileLines: 400,
 	namedFunctions: 30,
 	assertionBlock: 6,
-	brainCallers: 2,
-	brainClassFunctions: 15,
+	hubCallers: 2,
+	hubFileFunctions: 15,
 	cohesionGroups: 1,
 	/** A file's branches across all its functions, and the mean cyclomatic complexity per function. */
 	overallPaths: 25,
@@ -57,23 +57,23 @@ function isOutermostNamed(fn: FunctionMetrics): boolean {
 	return fn.named && !fn.insideNamed;
 }
 
-/** A large file with many functions, built around at least one brain method. */
-function isBrainClass(metrics: FileMetrics): boolean {
+/** A large file with many functions, built around at least one hub function. */
+function isHubFile(metrics: FileMetrics): boolean {
 	const large =
-		metrics.lines > LIMITS.fileLines && metrics.namedFunctions > LIMITS.brainClassFunctions;
-	return large && metrics.functions.some(isBrainMethod);
+		metrics.lines > LIMITS.fileLines && metrics.namedFunctions > LIMITS.hubFileFunctions;
+	return large && metrics.functions.some(isHubFunction);
 }
 
 /**
  * Long, complex and deeply nested, and used by other functions in the file: the function the
  * module's behaviour hangs on, so every change goes through it.
  */
-export function isBrainMethod(fn: FunctionMetrics): boolean {
+export function isHubFunction(fn: FunctionMetrics): boolean {
 	return (
 		fn.lines > LIMITS.functionLines &&
 		fn.cognitive > LIMITS.cognitive &&
 		fn.maxNesting >= LIMITS.nesting &&
-		fn.callers >= LIMITS.brainCallers
+		fn.callers >= LIMITS.hubCallers
 	);
 }
 
@@ -81,7 +81,7 @@ export function isBrainMethod(fn: FunctionMetrics): boolean {
 type Hit = { penalty: number; message: string } | undefined;
 
 const FUNCTION_RULES: Record<string, (fn: FunctionMetrics) => Hit> = {
-	"complex-method": (fn) =>
+	"cognitive-complexity": (fn) =>
 		fn.cognitive > LIMITS.cognitive
 			? {
 					penalty: 0.5 + 0.05 * (fn.cognitive - LIMITS.cognitive),
@@ -97,7 +97,7 @@ const FUNCTION_RULES: Record<string, (fn: FunctionMetrics) => Hit> = {
 					message: `cyclomatic complexity ${fn.cyclomaticTotal}${fn.cyclomaticTotal > fn.cyclomatic ? " with its nested functions" : ""} (limit ${LIMITS.cyclomatic})`,
 				}
 			: undefined,
-	"large-method": (fn) => {
+	"long-function": (fn) => {
 		if (fn.lines > LIMITS.functionLines) {
 			const heavy = fn.lines > LIMITS.functionLinesHeavy;
 			return {
@@ -115,32 +115,32 @@ const FUNCTION_RULES: Record<string, (fn: FunctionMetrics) => Hit> = {
 		}
 		return undefined;
 	},
-	"deep-nesting": (fn) =>
+	"nesting-depth": (fn) =>
 		fn.maxNesting > LIMITS.nesting
 			? {
 					penalty: 0.4 * (fn.maxNesting - LIMITS.nesting),
 					message: `nested ${fn.maxNesting} deep (limit ${LIMITS.nesting})`,
 				}
 			: undefined,
-	"excess-arguments": (fn) =>
+	"too-many-parameters": (fn) =>
 		fn.params > LIMITS.params
 			? {
 					penalty: 0.2 * (fn.params - LIMITS.params),
 					message: `${fn.params} parameters (limit ${LIMITS.params})`,
 				}
 			: undefined,
-	"brain-method": (fn) =>
-		isBrainMethod(fn)
+	"hub-function": (fn) =>
+		isHubFunction(fn)
 			? {
 					penalty: 1,
-					message: `brain method: ${fn.lines} lines, cognitive complexity ${fn.cognitive}, nested ${fn.maxNesting} deep, used by ${fn.callers} other functions`,
+					message: `hub function: ${fn.lines} lines, cognitive complexity ${fn.cognitive}, nested ${fn.maxNesting} deep, used by ${fn.callers} other functions`,
 				}
 			: undefined,
-	"bumpy-road": (fn) =>
-		fn.bumps > LIMITS.bumps
+	"nested-blocks": (fn) =>
+		fn.nestedBlocks > LIMITS.nestedBlocks
 			? {
-					penalty: 0.3 * (fn.bumps - LIMITS.bumps),
-					message: `${fn.bumps} separate blocks nested two or more deep`,
+					penalty: 0.3 * (fn.nestedBlocks - LIMITS.nestedBlocks),
+					message: `${fn.nestedBlocks} separate blocks nested two or more deep`,
 				}
 			: undefined,
 };
@@ -157,9 +157,9 @@ function overallComplexity(metrics: FileMetrics): { paths: number; mean: number 
 
 const FILE_RULES: Record<string, (metrics: FileMetrics) => Hit> = {
 	// Many moderately complex functions add up to a file that is hard to change, though no single
-	// function trips complex-method. Both limits must be passed, so a long file of simple
+	// function trips cognitive-complexity. Both limits must be passed, so a long file of simple
 	// functions and a short one with a single branchy function are left to the other rules.
-	"overall-complexity": (m) => {
+	"file-complexity": (m) => {
 		const { paths, mean } = overallComplexity(m);
 		return paths > LIMITS.overallPaths && mean >= LIMITS.overallMean
 			? {
@@ -168,28 +168,28 @@ const FILE_RULES: Record<string, (metrics: FileMetrics) => Hit> = {
 				}
 			: undefined;
 	},
-	"large-file": (m) =>
+	"long-file": (m) =>
 		m.lines > LIMITS.fileLines
 			? {
 					penalty: 0.5 + 0.001 * (m.lines - LIMITS.fileLines),
 					message: `${m.lines} lines (limit ${LIMITS.fileLines})`,
 				}
 			: undefined,
-	"many-functions": (m) =>
+	"function-count": (m) =>
 		m.namedFunctions > LIMITS.namedFunctions
 			? {
 					penalty: 0.5 + 0.01 * (m.namedFunctions - LIMITS.namedFunctions),
 					message: `${m.namedFunctions} named functions (limit ${LIMITS.namedFunctions})`,
 				}
 			: undefined,
-	"brain-class": (m) =>
-		isBrainClass(m)
+	"hub-file": (m) =>
+		isHubFile(m)
 			? {
 					penalty: 1,
-					message: `brain class: ${m.lines} lines and ${m.namedFunctions} named functions around a brain method`,
+					message: `hub file: ${m.lines} lines and ${m.namedFunctions} named functions around a hub function`,
 				}
 			: undefined,
-	"low-cohesion": (m) =>
+	"unrelated-groups": (m) =>
 		m.cohesion > LIMITS.cohesionGroups
 			? {
 					penalty: 0.2 * (m.cohesion - LIMITS.cohesionGroups),
@@ -198,7 +198,7 @@ const FILE_RULES: Record<string, (metrics: FileMetrics) => Hit> = {
 			: undefined,
 	// Across the file, not per function: one function taking two ids is normal; a module whose
 	// interface is mostly strings is the smell.
-	"string-heavy-arguments": (m) =>
+	"string-parameters": (m) =>
 		shareRule(
 			{ count: sum(m, "stringParams"), of: sum(m, "params") },
 			{
@@ -209,7 +209,7 @@ const FILE_RULES: Record<string, (metrics: FileMetrics) => Hit> = {
 		),
 	// Counted against parameters with a written type, so inferred callback parameters do not
 	// dilute it.
-	"primitive-obsession": (m) =>
+	"primitive-parameters": (m) =>
 		shareRule(
 			{ count: sum(m, "primitiveParams"), of: sum(m, "typedParams") },
 			{
@@ -271,7 +271,7 @@ function functionFindings(fn: FunctionMetrics): Finding[] {
 	const conditions = fn.conditions
 		.filter((c) => c.operators >= LIMITS.conditionOperators)
 		.map((c) => ({
-			rule: "complex-conditional",
+			rule: "compound-condition",
 			line: c.line,
 			penalty: 0.2,
 			message: `${fn.name}: condition with ${c.operators} logical operators (limit ${LIMITS.conditionOperators - 1})`,
@@ -281,7 +281,7 @@ function functionFindings(fn: FunctionMetrics): Finding[] {
 
 function duplicateFindings(metrics: FileMetrics): Finding[] {
 	return metrics.duplicates.filter(isLargeEnough).map((copy) => ({
-		rule: "duplicated-code",
+		rule: "duplicate-code",
 		line: copy.line,
 		penalty: 0.4,
 		message: describeCopy(copy),
@@ -307,7 +307,7 @@ function testFindings(metrics: FileMetrics): Finding[] {
 	const large = metrics.assertionBlocks
 		.filter((block) => block.length > LIMITS.assertionBlock)
 		.map((block) => ({
-			rule: "large-assertion-block",
+			rule: "long-assertion-run",
 			line: block.line,
 			penalty: 0.2,
 			message: `${block.length} consecutive assertions (limit ${LIMITS.assertionBlock})`,
@@ -316,7 +316,7 @@ function testFindings(metrics: FileMetrics): Finding[] {
 		copyOf !== undefined && length >= LIMITS.duplicateAssertions
 			? [
 					{
-						rule: "duplicated-assertion-block",
+						rule: "repeated-assertions",
 						line,
 						penalty: 0.2,
 						message: `${length} assertions that repeat the block at line ${copyOf} with only values changed`,

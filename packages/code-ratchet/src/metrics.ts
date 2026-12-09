@@ -33,7 +33,7 @@ export interface FunctionMetrics {
 	/** Deepest nesting of control structures; `else if` does not add a level. */
 	maxNesting: number;
 	/** Top-level statements of the body that nest control structures two or more deep. */
-	bumps: number;
+	nestedBlocks: number;
 	conditions: ConditionInfo[];
 	/** Other functions in the file that use this one by name. */
 	callers: number;
