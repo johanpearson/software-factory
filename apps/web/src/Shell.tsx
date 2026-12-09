@@ -5,6 +5,8 @@ import { Approvals } from "./pages/Approvals.tsx";
 import { IdeaDetail } from "./pages/IdeaDetail.tsx";
 import { Ideas } from "./pages/Ideas.tsx";
 import { Overview } from "./pages/Overview.tsx";
+import { ProductDetail } from "./pages/ProductDetail.tsx";
+import { Products } from "./pages/Products.tsx";
 import { RunDetail } from "./pages/RunDetail.tsx";
 import { Runs } from "./pages/Runs.tsx";
 import { Usage } from "./pages/Usage.tsx";
@@ -16,6 +18,8 @@ const PAGES: { [K in Route["kind"]]: (route: Extract<Route, { kind: K }>) => Rea
 	overview: () => <Overview />,
 	ideas: () => <Ideas />,
 	idea: (route) => <IdeaDetail id={route.id} />,
+	products: () => <Products />,
+	product: (route) => <ProductDetail id={route.id} />,
 	runs: () => <Runs />,
 	run: (route) => <RunDetail id={route.id} />,
 	approvals: () => <Approvals />,
@@ -42,7 +46,8 @@ export function Shell({ onLogout }: { onLogout: () => void }) {
 			<header>
 				<strong>Software Factory</strong>
 				<nav>
-					<a href="#/overview">Overview</a> <a href="#/ideas">Ideas</a> <a href="#/runs">Runs</a>{" "}
+					<a href="#/overview">Overview</a> <a href="#/ideas">Ideas</a>{" "}
+					<a href="#/products">Products</a> <a href="#/runs">Runs</a>{" "}
 					<a href="#/approvals">Approvals</a> <a href="#/usage">Usage</a>
 				</nav>
 				<button type="button" onClick={logout}>

@@ -11,11 +11,14 @@ const cases: [hash: string, route: Route][] = [
 	["#/usage", { kind: "usage" }],
 	["#/ideas", { kind: "ideas" }],
 	["#/ideas/abc", { kind: "idea", id: "abc" }],
+	["#/products", { kind: "products" }],
+	["#/products/abc", { kind: "product", id: "abc" }],
 ];
 
 const notFound: string[] = [
 	"#/ideas/abc/extra",
 	"#/runs/abc/extra",
+	"#/products/abc/extra",
 	"#/overview/abc",
 	"#/approvals/abc",
 	"#/nope",

@@ -2,9 +2,10 @@
 // the real engine and the real operator login, then seeds one run waiting at an approval.
 // The credentials below are public fixtures that protect nothing: the database dies with the process.
 import { fileURLToPath } from "node:url";
-import { APP_ROLE, createDb, enableAppRoleLogin, runMigrations } from "@factory/db";
+import { APP_ROLE, createDb, enableAppRoleLogin, idea, runMigrations } from "@factory/db";
 import { WorkflowEngine } from "@factory/engine";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
+import { eq } from "drizzle-orm";
 import { buildApp } from "../src/app.ts";
 import { createOperatorAuth, hashPassword } from "../src/auth/index.ts";
 import { contentHashOf } from "../src/github-artefacts.ts";
@@ -162,8 +163,17 @@ await workAs(assessRunId, {
 	artefacts: [assessment],
 });
 
+// An accepted idea the smoke test promotes to a product. Accepting normally takes a worker and an
+// approval, which the assessment test above does not finish, so the row is set directly.
+const { id: acceptedIdeaId } = await engine.ideas.create(
+	{ title: "Accepted e2e idea", description: "", tags: [], source: "manual" },
+	operator,
+);
+await handle.db.update(idea).set({ status: "accepted" }).where(eq(idea.id, acceptedIdeaId));
+
 const app = buildApp({
 	engine,
+	incubatorRepo: "e2e/incubator",
 	artefacts: { read: async () => ASSESSMENT },
 	auth: createOperatorAuth({
 		handle,
