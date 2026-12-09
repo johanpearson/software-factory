@@ -17,7 +17,7 @@ const clean: FunctionMetrics = {
 	cyclomaticTotal: 1,
 	insideNamed: false,
 	maxNesting: 0,
-	bumps: 0,
+	nestedBlocks: 0,
 	conditions: [],
 	callers: 0,
 };
@@ -44,12 +44,12 @@ describe("scoreFile", () => {
 
 	it("fires each function rule just past its limit, and not at it", () => {
 		const cases: [Partial<FunctionMetrics>, string][] = [
-			[{ cognitive: LIMITS.cognitive }, "complex-method"],
+			[{ cognitive: LIMITS.cognitive }, "cognitive-complexity"],
 			[{ cyclomaticTotal: LIMITS.cyclomatic }, "cyclomatic-complexity"],
-			[{ lines: LIMITS.functionLines }, "large-method"],
-			[{ maxNesting: LIMITS.nesting }, "deep-nesting"],
-			[{ params: LIMITS.params }, "excess-arguments"],
-			[{ bumps: LIMITS.bumps }, "bumpy-road"],
+			[{ lines: LIMITS.functionLines }, "long-function"],
+			[{ maxNesting: LIMITS.nesting }, "nesting-depth"],
+			[{ params: LIMITS.params }, "too-many-parameters"],
+			[{ nestedBlocks: LIMITS.nestedBlocks }, "nested-blocks"],
 		];
 		for (const [atLimit, rule] of cases) {
 			expect(rules(file(atLimit))).toEqual([]);
@@ -60,7 +60,7 @@ describe("scoreFile", () => {
 
 	it("flags a named function that is long only with its nested functions, not a callback", () => {
 		const factory = { lines: 10, span: LIMITS.functionSpan + 1 };
-		expect(rules(file(factory))).toEqual(["large-method"]);
+		expect(rules(file(factory))).toEqual(["long-function"]);
 		expect(rules(file({ ...factory, span: LIMITS.functionSpan }))).toEqual([]);
 		expect(rules(file({ ...factory, named: false }))).toEqual([]);
 	});
@@ -81,19 +81,19 @@ describe("scoreFile", () => {
 			}),
 			{ test: false },
 		).findings;
-		expect(findings.map((f) => [f.rule, f.line])).toEqual([["complex-conditional", 9]]);
+		expect(findings.map((f) => [f.rule, f.line])).toEqual([["compound-condition", 9]]);
 	});
 
 	it("flags a file whose parameters are mostly strings, not one function taking two ids", () => {
 		expect(rules(file({ params: 2, stringParams: 2 }))).toEqual([]);
 		const many = { ...clean, params: 3, stringParams: 2 };
-		expect(rules({ ...file(), functions: [many, many, many] })).toEqual(["string-heavy-arguments"]);
+		expect(rules({ ...file(), functions: [many, many, many] })).toEqual(["string-parameters"]);
 	});
 
 	it("flags a file where too many typed parameters are bare primitives", () => {
 		const typed = (primitiveParams: number) => ({ ...clean, typedParams: 2, primitiveParams });
 		expect(rules({ ...file(), functions: [typed(1), typed(1), typed(1), typed(1)] })).toEqual([
-			"primitive-obsession",
+			"primitive-parameters",
 		]);
 		// Four of ten is the 40% limit itself, which passes.
 		const tenParams = [typed(1), typed(1), typed(1), typed(1), typed(0)];
@@ -111,7 +111,7 @@ describe("scoreFile", () => {
 			})),
 		});
 		// 7 functions of 5: 28 branches, mean 5.
-		expect(rules(file({}, branchy({ each: 5, count: 7 })))).toEqual(["overall-complexity"]);
+		expect(rules(file({}, branchy({ each: 5, count: 7 })))).toEqual(["file-complexity"]);
 		// 25 branches exactly is at the limit.
 		expect(rules(file({}, branchy({ each: 6, count: 5 })))).toEqual([]);
 		// Many branches, but a mean of 2: simple functions in a big file.
@@ -125,34 +125,32 @@ describe("scoreFile", () => {
 	it("flags large files and files with many functions", () => {
 		expect(
 			rules(file({}, { lines: LIMITS.fileLines + 1, namedFunctions: LIMITS.namedFunctions + 1 })),
-		).toEqual(["large-file", "many-functions"]);
+		).toEqual(["function-count", "long-file"]);
 	});
 
 	it("checks assertion blocks only in test files", () => {
 		const metrics = file({}, { assertionBlocks: [{ line: 5, length: LIMITS.assertionBlock + 1 }] });
 		expect(rules(metrics, false)).toEqual([]);
-		expect(rules(metrics, true)).toEqual(["large-assertion-block"]);
+		expect(rules(metrics, true)).toEqual(["long-assertion-run"]);
 	});
 
-	it("flags a brain method only when it is long, complex, nested and used by others", () => {
-		const brain: Partial<FunctionMetrics> = {
+	it("flags a hub function only when it is long, complex, nested and used by others", () => {
+		const hub: Partial<FunctionMetrics> = {
 			lines: LIMITS.functionLines + 1,
 			cognitive: LIMITS.cognitive + 1,
 			maxNesting: LIMITS.nesting,
-			callers: LIMITS.brainCallers,
+			callers: LIMITS.hubCallers,
 		};
-		expect(rules(file(brain))).toContain("brain-method");
-		expect(rules(file({ ...brain, callers: LIMITS.brainCallers - 1 }))).not.toContain(
-			"brain-method",
-		);
-		const large = { lines: LIMITS.fileLines + 1, namedFunctions: LIMITS.brainClassFunctions + 1 };
-		expect(rules(file(brain, large))).toContain("brain-class");
-		expect(rules(file({ ...brain, callers: 0 }, large))).not.toContain("brain-class");
+		expect(rules(file(hub))).toContain("hub-function");
+		expect(rules(file({ ...hub, callers: LIMITS.hubCallers - 1 }))).not.toContain("hub-function");
+		const large = { lines: LIMITS.fileLines + 1, namedFunctions: LIMITS.hubFileFunctions + 1 };
+		expect(rules(file(hub, large))).toContain("hub-file");
+		expect(rules(file({ ...hub, callers: 0 }, large))).not.toContain("hub-file");
 	});
 
 	it("flags a module whose functions form more than one group", () => {
 		expect(rules(file({}, { cohesion: 1 }))).toEqual([]);
-		expect(rules(file({}, { cohesion: 3 }))).toEqual(["low-cohesion"]);
+		expect(rules(file({}, { cohesion: 3 }))).toEqual(["unrelated-groups"]);
 	});
 
 	it.each([
@@ -163,7 +161,7 @@ describe("scoreFile", () => {
 		expect(rules(file({}, { duplicates: [{ ...copy, nodes: min - 1 }] }))).toEqual([]);
 		const big = file({}, { duplicates: [{ ...copy, nodes: min }] });
 		expect(scoreFile(big, { test: false }).findings).toMatchObject([
-			{ rule: "duplicated-code", line: 7 },
+			{ rule: "duplicate-code", line: 7 },
 		]);
 	});
 
@@ -173,7 +171,7 @@ describe("scoreFile", () => {
 		expect(rules(short, true)).toEqual([]);
 		const long = file({}, { assertionBlocks: [block(LIMITS.duplicateAssertions)] });
 		expect(rules(long, false)).toEqual([]);
-		expect(rules(long, true)).toEqual(["duplicated-assertion-block"]);
+		expect(rules(long, true)).toEqual(["repeated-assertions"]);
 	});
 
 	it("never scores below 1, and a worse file always scores lower", () => {

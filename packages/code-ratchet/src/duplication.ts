@@ -4,9 +4,9 @@
 import { isPropertyName, type Node, nodesIn } from "./ast.ts";
 
 /**
- * The smallest exactly copied block reported, in syntax-tree nodes. Calibrated on 2026-12-08
- * (#146) against an external tool: from 35 it still flags `engine.ts` and leaves `run-job.test.ts`,
- * whose repeated four-statement test setup is 34 nodes, and `schema.ts` alone, as that tool does.
+ * The smallest exactly copied block reported, in syntax-tree nodes (#146). At 35 the copies in
+ * `engine.ts` are found, while the repeated four-statement test setup in `run-job.test.ts` (34
+ * nodes) and the table definitions in `schema.ts` are not.
  */
 export const MIN_BLOCK_NODES = 35;
 
@@ -14,8 +14,7 @@ export const MIN_BLOCK_NODES = 35;
  * The smallest block reported in source files, for exact copies and near-copies alike (#152). A
  * near-copy is a run of statements that matches an earlier one except for one changed statement.
  * Test files keep the larger minimum and no near-copies: a setup repeated with one line changed
- * is normal there, the external tool finds nothing in `run-job.test.ts`, and with these settings it got eight
- * findings. Measured on 2026-12-08, `engine.ts` goes from 4 findings to 9: 8 with the smaller
+ * is normal there, and with these settings `run-job.test.ts` got eight findings. Measured on 2026-12-08, `engine.ts` goes from 4 findings to 9: 8 with the smaller
  * minimum alone, and 1 more from near-copies.
  */
 export const MIN_SOURCE_BLOCK_NODES = 25;

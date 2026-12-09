@@ -3,7 +3,7 @@ import { children, isFunction, LOOP_TYPES, type Node } from "./ast.ts";
 import { cognitiveComplexity } from "./cognitive.ts";
 import { branchCondition, type ConditionInfo } from "./complexity.ts";
 import type { FunctionMetrics, LineOf } from "./metrics.ts";
-import { countBumps, levelInside, levelOfChild } from "./nesting.ts";
+import { countNestedBlocks, levelInside, levelOfChild } from "./nesting.ts";
 
 export function measureFunction(
 	fn: Node,
@@ -45,7 +45,7 @@ export function measureFunction(
 		cognitive: cognitiveComplexity(body),
 		cyclomatic,
 		maxNesting,
-		bumps: countBumps(body),
+		nestedBlocks: countNestedBlocks(body),
 		conditions,
 	};
 }
@@ -74,8 +74,8 @@ function isStringTyped(param: Node): boolean {
 }
 
 /**
- * Fitted on 19 functions measured by an external tool: `throw` and each `?.` chain add a path,
- * `??` does not.
+ * `throw` and each `?.` chain add a path: each is a way out of the function, or past part of it.
+ * `??` does not, because it only supplies a default value.
  */
 const PATH_TYPES = new Set([
 	...LOOP_TYPES,

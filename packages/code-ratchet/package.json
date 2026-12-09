@@ -1,9 +1,9 @@
 {
-	"name": "@factory/code-health",
+	"name": "@factory/code-ratchet",
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"health": "node src/cli.ts",
+		"ratchet": "node src/cli.ts",
 		"typecheck": "tsc -p tsconfig.json",
 		"test": "vitest run"
 	},

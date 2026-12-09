@@ -30,14 +30,14 @@ A personal, supervised AI software factory. One operator; agents do the work; hu
 - Validate all external input with Zod at the boundary (HTTP, worker events, YAML config, agent outputs).
 - Tests: Vitest; DB tests use Testcontainers Postgres (no mocks of the DB layer); one Playwright smoke test per critical UI flow.
 - Small PRs, each with tests and a short rationale. Update docs and ADRs in the same change when behaviour or decisions change.
-- Code health (ADR 0011): new files score 10 on `pnpm health`, and a change may not lower any file's score compared with `main`. Use domain types (branded ids, parameter objects) rather than bare `string`/`number` parameters, which the primitive-obsession rule counts.
+- Code ratchet (ADR 0011): new files score 10 on `pnpm ratchet`, and a change may not lower any file's score compared with `main`. Use domain types (branded ids, parameter objects) rather than bare `string`/`number` parameters, which the primitive-parameters rule counts.
 - Write plainly in docs and comments. Comment *why*, not *what*.
 
 ## Skills (pstack subset)
 
 `.claude/skills/` holds a reviewed subset of pstack, vendored at a pinned commit (`capabilities/evaluations/pstack.md`). Useful ones: `/architect` before non-trivial design, `/blast-radius` before merging risky diffs, `/tdd` for bug fixes, `/technical-writing` + `/unslop` for docs and PR text, and the `principle-*` skills.
 
-Eight skills are model-invocable, so use them without being asked when the task fits: `architect`, `tdd`, `code-health` (our own, not vendored; when a file scores below 10 on `pnpm health` or you are refactoring for health), `technical-writing`, `unslop`, `typescript-best-practices`, `principle-prove-it-works` (before declaring done) and `principle-boundary-discipline`. Say which skill you applied. The rest are user-invoked only; to apply one yourself, read its `SKILL.md` and follow it. Run `/blast-radius` yourself (read its `SKILL.md`) before opening a PR that touches the engine, db schema, approvals, auth or the worker guard.
+Eight skills are model-invocable, so use them without being asked when the task fits: `architect`, `tdd`, `code-ratchet` (our own, not vendored; when a file scores below 10 on `pnpm ratchet` or you are refactoring to raise a score), `technical-writing`, `unslop`, `typescript-best-practices`, `principle-prove-it-works` (before declaring done) and `principle-boundary-discipline`. Say which skill you applied. The rest are user-invoked only; to apply one yourself, read its `SKILL.md` and follow it. Run `/blast-radius` yourself (read its `SKILL.md`) before opening a PR that touches the engine, db schema, approvals, auth or the worker guard.
 
 Don't edit vendored files; update them only through `scripts/vendor-pstack.sh` with a new SHA, in a reviewed PR.
 
@@ -67,8 +67,8 @@ Every change goes on a branch and through a PR with auto-merge (`gh pr merge --a
 | Command | What it does |
 |---|---|
 | `pnpm install` | Install workspace dependencies (build scripts are blocked by default; approve explicitly) |
-| `pnpm check` | Lint (Biome) + code health + typecheck (tsc) + tests (Vitest). CI runs these, then builds the web app and runs `pnpm e2e` |
-| `pnpm health` | Check that no changed file's code health dropped compared with `origin/main`, and new files score 10 ([ADR 0011](docs/decisions/0011-code-health-gate.md)). `--list` shows every file below 10 |
+| `pnpm check` | Lint (Biome) + code ratchet + typecheck (tsc) + tests (Vitest). CI runs these, then builds the web app and runs `pnpm e2e` |
+| `pnpm ratchet` | Check that no changed file's score dropped compared with `origin/main`, and new files score 10 ([ADR 0011](docs/decisions/0011-code-ratchet-gate.md)). `--list` shows every file below 10 |
 | `pnpm e2e` | Playwright smoke test of the dashboard (starts its own Postgres via Docker; first run: `pnpm --filter @factory/web exec playwright install chromium`; set `E2E_API_PORT` and `E2E_WEB_PORT` to run beside a dev stack) |
 | `pnpm format` | Apply Biome formatting and safe fixes (Markdown is excluded so ADRs aren't rewritten) |
 | `pnpm bootstrap` | First-time local setup: install, `.env`, Postgres, migrations, operator login. Safe to re-run |
