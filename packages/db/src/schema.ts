@@ -1,5 +1,4 @@
 // Schema v1 for the walking skeleton (issue #6). See docs/phase-0/05-domain-model.md.
-//
 // Status and kind columns are text with CHECK constraints instead of Postgres enums:
 // adding a value to an enum cannot run inside a transaction, which makes migrations awkward.
 import { sql } from "drizzle-orm";
@@ -41,8 +40,8 @@ function oneOf(column: string, values: readonly string[]) {
 	return sql.raw(`${column} in (${values.map((v) => `'${v}'`).join(", ")})`);
 }
 
-// An idea before it is a product (domain model 05). Its documents live in git; this row holds
-// state and the headline numbers copied from the approved assessment, so the list needs no git read.
+// An idea before it is a product (domain model 05). Its documents live in git; this row holds state
+// and the numbers copied from the approved assessment, so the list needs no git read.
 export const idea = pgTable(
 	"idea",
 	{
@@ -71,7 +70,7 @@ export const idea = pgTable(
 	],
 );
 
-// An accepted idea that became a product; documents stay at `repo`/`docs_path` (the incubator for now).
+// A promoted idea; documents stay at `repo`/`docs_path`. `define_run_id` is its product.define run.
 export const product = pgTable(
 	"product",
 	{
@@ -83,6 +82,7 @@ export const product = pgTable(
 		status: text("status").notNull().default("draft"),
 		repo: text("repo").notNull(),
 		docsPath: text("docs_path").notNull(),
+		defineRunId: uuid("define_run_id").references(() => workflowRun.id),
 		createdAt: createdAt(),
 		updatedAt: ts("updated_at").notNull().defaultNow(),
 	},

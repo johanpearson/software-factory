@@ -1,0 +1,2 @@
+ALTER TABLE "product" ADD COLUMN "define_run_id" uuid;--> statement-breakpoint
+ALTER TABLE "product" ADD CONSTRAINT "product_define_run_id_workflow_run_id_fk" FOREIGN KEY ("define_run_id") REFERENCES "public"."workflow_run"("id") ON DELETE no action ON UPDATE no action;

@@ -1,4 +1,4 @@
-import type { Step, WorkflowDefinition } from "@factory/contracts";
+import { bindTargets, type Step, type WorkflowDefinition } from "@factory/contracts";
 import { approval, stepRun, workflowRun } from "@factory/db";
 import { and, eq, sql } from "drizzle-orm";
 import { bindToStep } from "./bind-to-step.ts";
@@ -90,9 +90,12 @@ async function openApproval(
 		})
 		.returning({ id: approval.id });
 	if (!created) throw new Error("approval insert returned nothing");
-	if (step.bind) {
-		await bindToStep(db, { approvalId: created.id, runId, approvalStep: stepKey, bind: step.bind });
-	}
+	await bindToStep(db, {
+		approvalId: created.id,
+		runId,
+		approvalStep: stepKey,
+		binds: bindTargets(step),
+	});
 	await event(db, {
 		runId,
 		stepRunId,

@@ -95,10 +95,12 @@ export const ApprovalStep = z.strictObject({
 	requestedAction: z.string().min(1),
 	reason: z.string().min(1),
 	/**
-	 * The `agent_task` step whose committed artefacts this approval is bound to. The engine
-	 * binds what that step's latest successful attempt reported, by exact commit and hash.
+	 * The `agent_task` step, or list of steps, whose committed artefacts this approval is bound to.
+	 * The engine binds what each step's latest successful attempt reported, by exact commit and
+	 * hash. In a list, the last step is the one that committed last, so its commit is the tip of
+	 * the run branch that the merge step merges.
 	 */
-	bind: StepKey.optional(),
+	bind: z.union([StepKey, z.array(StepKey).min(1)]).optional(),
 	next: z.array(Transition).min(1),
 });
 
@@ -121,6 +123,12 @@ export const MergeStep = z.strictObject({
 });
 
 export const mergeOutcomes = ["merged"] as const;
+
+/** The steps an approval binds, in the order the definition names them; empty when it binds none. */
+export function bindTargets(step: { bind?: string | string[] | undefined }): string[] {
+	if (step.bind === undefined) return [];
+	return typeof step.bind === "string" ? [step.bind] : step.bind;
+}
 
 export const Step = z.discriminatedUnion("type", [AgentTaskStep, ApprovalStep, MergeStep]);
 export type Step = z.infer<typeof Step>;
@@ -188,31 +196,36 @@ interface Reference {
 	accepts: (step: Step | undefined) => boolean;
 }
 
-function referenceOf(step: Step): Reference | null {
-	if (step.type === "approval" && step.bind !== undefined) {
-		// An approval can only bind to an agent task that declares what it produces.
-		return {
+function referencesOf(step: Step): Reference[] {
+	if (step.type === "approval") {
+		// An approval can only bind to agent tasks that declare what they produce.
+		return bindTargets(step).map((target) => ({
 			field: "bind",
-			target: step.bind,
+			target,
 			needs: "an agent_task step that declares produces",
 			accepts: (t) => t?.type === "agent_task" && t.produces.length > 0,
-		};
+		}));
 	}
 	if (step.type === "merge") {
-		return {
-			field: "approval",
-			target: step.approval,
-			needs: "an approval step that declares bind",
-			accepts: (t) => t?.type === "approval" && t.bind !== undefined,
-		};
+		return [
+			{
+				field: "approval",
+				target: step.approval,
+				needs: "an approval step that declares bind",
+				accepts: (t) => t?.type === "approval" && t.bind !== undefined,
+			},
+		];
 	}
-	return null;
+	return [];
 }
 
 function referenceIssues(key: string, step: Step, steps: Steps): Issue[] {
-	const ref = referenceOf(step);
-	if (!ref || ref.accepts(steps[ref.target])) return [];
-	return [{ path: ["steps", key, ref.field], message: `"${ref.target}" must be ${ref.needs}` }];
+	return referencesOf(step)
+		.filter((ref) => !ref.accepts(steps[ref.target]))
+		.map((ref) => ({
+			path: ["steps", key, ref.field],
+			message: `"${ref.target}" must be ${ref.needs}`,
+		}));
 }
 
 /** Each transition must lead somewhere that exists and match an outcome the step can report. */

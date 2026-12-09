@@ -1,4 +1,4 @@
-// Product queries and the promote command's row mapping.
+// Product queries and the row mapping.
 import type { ProductStatus, ProductView } from "@factory/contracts";
 import { product, type schema } from "@factory/db";
 import { desc, eq } from "drizzle-orm";
@@ -14,6 +14,7 @@ export function toProductView(row: typeof product.$inferSelect): ProductView {
 		status: row.status as ProductStatus,
 		repo: row.repo,
 		docsPath: row.docsPath,
+		defineRunId: row.defineRunId,
 		createdAt: row.createdAt.toISOString(),
 		updatedAt: row.updatedAt.toISOString(),
 	};

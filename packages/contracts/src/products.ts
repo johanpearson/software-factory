@@ -16,7 +16,12 @@ export const ProductView = z.object({
 	status: ProductStatus,
 	repo: z.string(),
 	docsPath: z.string(),
+	// The product.define run; null until the operator starts it.
+	defineRunId: z.uuid().nullable(),
 	createdAt: z.iso.datetime(),
 	updatedAt: z.iso.datetime(),
 });
 export type ProductView = z.infer<typeof ProductView>;
+
+export const DefineProductResponse = z.object({ runId: z.uuid() });
+export type DefineProductResponse = z.infer<typeof DefineProductResponse>;

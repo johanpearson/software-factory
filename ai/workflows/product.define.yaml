@@ -1,0 +1,92 @@
+# Stage 2: turn an accepted idea into a PRD, an MVP scope and user stories, then the operator
+# decides at the Product scope gate. {productId} and {ideaId} are filled in from the run context
+# when the job starts. The product's name and the idea (title, description, tags) are in that
+# context too. Both writing steps commit to the run's branch; the gate binds every document.
+key: product.define
+version: 1
+start: prd
+steps:
+  prd:
+    type: agent_task
+    role: product_manager
+    deadlineSeconds: 7200
+    instructions: |
+      Write the product requirements document (PRD) for the product in the run context.
+
+      Read the approved opportunity assessment at ideas/{ideaId}/opportunity-assessment.md first.
+      If it is not in your working directory, say so in your final sentence and use the idea in the
+      run context alone. Do not contradict the assessment; flag a conflict in the PRD instead.
+
+      Use the Write tool to create products/{productId}/docs/product/prd.md. Start with a `# ` title
+      line, then these sections, each under a `##` heading:
+      1. Problem: who has it and what they do today, in plain words.
+      2. Users: the one to three kinds of user that matter, one short paragraph each.
+      3. Goals and non-goals: what success looks like and what this product will not do.
+      4. Requirements: numbered, each one testable and one sentence long.
+      5. Success measures: how the operator will know it works, with numbers where you can.
+      6. Open questions: what you could not decide and who can.
+
+      Keep it short enough to read in ten minutes. Do not run git. The worker commits the file
+      for you. Finish by saying in one sentence what the product is.
+    produces:
+      - type: product_prd
+        path: products/{productId}/docs/product/prd.md
+    next:
+      - to: scope
+  scope:
+    type: agent_task
+    role: product_manager
+    deadlineSeconds: 7200
+    instructions: |
+      Cut the PRD at products/{productId}/docs/product/prd.md down to an MVP and break it into
+      user stories. Read the PRD first; it is on this run's branch.
+
+      1. Use the Write tool to create products/{productId}/docs/product/mvp.md. Say what is in the
+         first release and what is out, and why. Every requirement in the PRD is either in, out or
+         later. Keep it to one page.
+      2. For each story, use the Write tool to create one file
+         products/{productId}/docs/product/stories/<id>.md, where <id> is the story id in lower
+         case, such as us-001.md. Each file must start with exactly this front matter, then the
+         sections below:
+
+         ---
+         id: US-001
+         title: Capture an idea from the command line
+         ---
+
+         Use plain `key: value` lines and nothing else in the front matter. Then:
+         - `## Story`: "As a <user>, I want <goal> so that <reason>."
+         - `## Acceptance criteria`: a list. Each item is one observable, testable statement.
+         - `## Notes`: dependencies and anything you assumed.
+
+      Write only stories the MVP needs. Every story needs at least one acceptance criterion.
+      Do not run git. The worker commits the files for you. Finish by saying how many stories
+      you wrote.
+    produces:
+      - type: product_scope
+        path: products/{productId}/docs/product/mvp.md
+      - type: product_story
+        path: products/{productId}/docs/product/stories/*.md
+    next:
+      - to: scope_gate
+  scope_gate:
+    type: approval
+    kind: stage_gate
+    risk: low
+    requestedAction: Approve or reject this product scope
+    reason: Product scope gate. Read the PRD, the MVP scope and the stories on this card, then decide.
+    bind: [prd, scope]
+    next:
+      - when: { outcome: approved }
+        to: merge
+      - when: { outcome: changes_requested }
+        to: prd
+      - when: { outcome: rejected }
+        to: $reject
+  # The approved documents reach the default branch, so later stages can read them. The worker
+  # merges only the commit the operator approved.
+  merge:
+    type: merge
+    approval: scope_gate
+    next:
+      - to: $succeed
