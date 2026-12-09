@@ -1,31 +1,46 @@
 // `pnpm health`: checks that this change makes no file's code health worse (ADR 0011).
 //   pnpm health          score changed files against where the branch left main; exit 1 on a problem
 //   pnpm health --list   also list every file below 10, worst first
-// The base is `origin/main`; set HEALTH_BASE to compare with another ref.
+// Settings come from `code-health.config.json` at the repo root, if there is one (config.ts). The
+// base is `origin/main` unless the file or HEALTH_BASE names another ref.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type CodebaseScore, type CodebaseScores, scoreCodebase } from "./codebase.ts";
+import { ConfigError, type HealthConfig, loadConfig } from "./config.ts";
 import {
 	changedFiles,
+	findRepoRoot,
 	listFiles,
 	listFilesAt,
 	mergeBase,
-	openRepo,
 	type Repo,
 	readAt,
 } from "./git.ts";
-import { type Change, checkChanges, type Problem, type Scored, THRESHOLD } from "./ratchet.ts";
-import { isScored, ROOTS, scoreSource } from "./source.ts";
-import { asRevision, type RepoPath, type Revision } from "./types.ts";
+import { type Change, checkChanges, type Problem, type Scored } from "./ratchet.ts";
+import { isScored, scoreSource } from "./source.ts";
+import type { RepoPath, Revision } from "./types.ts";
 
-const repo = openRepo(ROOTS);
-const ref = asRevision(process.env.HEALTH_BASE ?? "origin/main");
+const root = findRepoRoot();
+const config = readConfig();
+const { files: rules, threshold } = config;
+const repo: Repo = { root, roots: config.roots };
+const ref = config.base;
 // pnpm passes a `--` separator through to the script, so look for the flag anywhere.
 const list = process.argv.slice(2).includes("--list");
 
+function readConfig(): HealthConfig {
+	try {
+		return loadConfig({ root, env: process.env });
+	} catch (err) {
+		if (!(err instanceof ConfigError)) throw err;
+		console.error(err.message);
+		process.exit(2);
+	}
+}
+
 function scoreNow(path: RepoPath): Scored | undefined {
 	try {
-		return scoreSource({ path, text: readFileSync(join(repo.root, path), "utf8") });
+		return scoreSource({ path, text: readFileSync(join(repo.root, path), "utf8") }, rules);
 	} catch (err) {
 		// Listed by git but deleted in the working tree.
 		if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
@@ -35,12 +50,12 @@ function scoreNow(path: RepoPath): Scored | undefined {
 
 function changes(repo: Repo, base: Revision): Change[] {
 	return changedFiles(repo, base)
-		.filter((file) => isScored(file.path))
+		.filter((file) => isScored(file.path, rules))
 		.flatMap((file) => {
 			const now = scoreNow(file.path);
 			if (!now) return [];
 			const before = file.basePath
-				? scoreSource({ path: file.basePath, text: readAt(repo, base, file.basePath) })
+				? scoreSource({ path: file.basePath, text: readAt(repo, base, file.basePath) }, rules)
 				: undefined;
 			return [{ path: file.path, now, ...(before ? { base: before } : {}) }];
 		});
@@ -59,10 +74,10 @@ function report(problems: Problem[]): void {
 
 function belowThreshold(): { path: RepoPath; score: number }[] {
 	return listFiles(repo)
-		.filter(isScored)
+		.filter((path) => isScored(path, rules))
 		.flatMap((path) => {
 			const scored = scoreNow(path);
-			return scored && scored.score < THRESHOLD ? [{ path, score: scored.score }] : [];
+			return scored && scored.score < threshold ? [{ path, score: scored.score }] : [];
 		})
 		.sort((a, b) => a.score - b.score);
 }
@@ -79,7 +94,7 @@ function printCodebase(label: string, scores: CodebaseScores): void {
 
 function codebaseNow(): CodebaseScores {
 	const files = listFiles(repo)
-		.filter(isScored)
+		.filter((path) => isScored(path, rules))
 		.flatMap((path) => {
 			try {
 				return [{ path, text: readFileSync(join(repo.root, path), "utf8") }];
@@ -87,14 +102,14 @@ function codebaseNow(): CodebaseScores {
 				return [];
 			}
 		});
-	return scoreCodebase(files);
+	return scoreCodebase(files, rules);
 }
 
 function codebaseAt(base: Revision): CodebaseScores {
 	const files = listFilesAt(repo, base)
-		.filter(isScored)
+		.filter((path) => isScored(path, rules))
 		.map((path) => ({ path, text: readAt(repo, base, path) }));
-	return scoreCodebase(files);
+	return scoreCodebase(files, rules);
 }
 
 const base = mergeBase(repo, ref);
@@ -106,13 +121,13 @@ if (!base) {
 }
 
 const checked = changes(repo, base);
-const problems = checkChanges(checked);
+const problems = checkChanges(checked, threshold);
 report(problems);
 const below = belowThreshold();
 if (list) for (const file of below) console.log(`${file.score.toFixed(2)}  ${file.path}`);
 printCodebase("Codebase", codebaseNow());
 if (list) printCodebase(`Codebase at ${ref}`, codebaseAt(base));
-const summary = `${checked.length} changed file(s) checked against ${ref}; ${below.length} file(s) in the repo below ${THRESHOLD}.`;
+const summary = `${checked.length} changed file(s) checked against ${ref}; ${below.length} file(s) in the repo below ${threshold}.`;
 if (problems.length > 0) {
 	console.error(`\nCode health: ${problems.length} file(s) failed. ${summary}`);
 	process.exitCode = 1;

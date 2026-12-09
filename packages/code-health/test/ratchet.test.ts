@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Change, checkChanges, THRESHOLD } from "../src/ratchet.ts";
+import { type Change, checkChanges } from "../src/ratchet.ts";
 import type { RepoPath } from "../src/types.ts";
 
 const finding = {
@@ -8,6 +8,7 @@ const finding = {
 	message: "f: cognitive complexity 20",
 	penalty: 0.75,
 };
+const THRESHOLD = 10;
 const scored = (score: number) => ({ score, findings: score < THRESHOLD ? [finding] : [] });
 
 interface Case {
@@ -25,7 +26,8 @@ function change({ path, now, base }: Case): Change {
 	};
 }
 
-const failing = (changes: Change[]) => checkChanges(changes).map((p) => [p.path, p.message]);
+const failing = (changes: Change[], threshold = THRESHOLD) =>
+	checkChanges(changes, threshold).map((p) => [p.path, p.message]);
 
 describe("checkChanges", () => {
 	it("passes a new file at 10 and a changed file that kept or raised its score", () => {
@@ -39,7 +41,7 @@ describe("checkChanges", () => {
 	});
 
 	it("fails a new file below 10, for tests too, with its findings", () => {
-		const [problem] = checkChanges([change({ path: "new.test.ts", now: 9.99 })]);
+		const [problem] = checkChanges([change({ path: "new.test.ts", now: 9.99 })], THRESHOLD);
 		expect(problem).toEqual({
 			path: "new.test.ts",
 			message: "is new and scores 9.99; new files must score 10",
@@ -56,6 +58,13 @@ describe("checkChanges", () => {
 		).toEqual([
 			["a.ts", "scores 6.9, down from 7 on main"],
 			["b.ts", "scores 9.8, down from 10 on main"],
+		]);
+	});
+
+	it("holds a new file to a lower threshold when the config sets one", () => {
+		const changes = [change({ path: "new.ts", now: 8.5 }), change({ path: "low.ts", now: 7.9 })];
+		expect(failing(changes, 8)).toEqual([
+			["low.ts", "is new and scores 7.9; new files must score 8"],
 		]);
 	});
 });

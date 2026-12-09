@@ -9,5 +9,8 @@
 	},
 	"devDependencies": {
 		"oxc-parser": "0.162.0"
+	},
+	"dependencies": {
+		"zod": "^4.6.7"
 	}
 }

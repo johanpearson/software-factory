@@ -130,6 +130,10 @@ importers:
         version: 4.23.15
 
   packages/code-health:
+    dependencies:
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       oxc-parser:
         specifier: 0.162.0

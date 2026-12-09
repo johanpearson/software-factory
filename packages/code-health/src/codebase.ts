@@ -1,5 +1,6 @@
 // One figure for the whole codebase, so progress on a refactoring shows at a glance. Informational
 // only: the gate stays per file (ADR 0011).
+import type { FileRules } from "./config.ts";
 import { isTest, type SourceFile, scoreSource } from "./source.ts";
 
 export interface FileSize {
@@ -35,11 +36,11 @@ export interface CodebaseScores {
 const lineCount = (text: string) => text.split(/\r?\n/).length;
 
 /** Scores source and tests separately; generated files are not scored, so they are left out. */
-export function scoreCodebase(files: SourceFile[]): CodebaseScores {
+export function scoreCodebase(files: SourceFile[], rules: FileRules): CodebaseScores {
 	const sized = files.flatMap((file) => {
-		const scored = scoreSource(file);
+		const scored = scoreSource(file, rules);
 		if (!scored) return [];
-		return [{ test: isTest(file.path), score: scored.score, lines: lineCount(file.text) }];
+		return [{ test: isTest(file.path, rules), score: scored.score, lines: lineCount(file.text) }];
 	});
 	return {
 		source: codebaseScore(sized.filter((f) => !f.test)),
