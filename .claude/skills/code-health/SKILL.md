@@ -5,7 +5,7 @@ description: "Use when a change must pass `pnpm health`, when a file scores belo
 
 # Code health
 
-`pnpm health` scores every `.ts`, `.tsx` and `.mjs` file under `apps/`, `packages/` and `scripts/` from 1 to 10. It fails when a changed file scores lower than on `origin/main`, or a new file scores below 10. The rules and limits are in [ADR 0011](../../../docs/decisions/0011-code-health-gate.md). Run `git fetch` first, so the comparison is with the current `main`.
+`pnpm health` scores every `.ts`, `.tsx` and `.mjs` file under `apps/`, `packages/` and `scripts/` from 1 to 10. It fails when a changed file scores lower than on `origin/main`, or a new file scores below 10. The rules and limits are in [ADR 0011](../../../docs/decisions/0011-code-health-gate.md). A `code-health.config.json` at the repo root can change the folders, file patterns, threshold and base ref; this repo has none, so the defaults apply. Run `git fetch` first, so the comparison is with the current `main`.
 
 ## Commands
 

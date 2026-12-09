@@ -4,9 +4,6 @@
 import type { Finding } from "./score.ts";
 import type { RepoPath } from "./types.ts";
 
-/** Only a file with no findings passes, for source and tests alike. */
-export const THRESHOLD = 10;
-
 export interface Scored {
 	score: number;
 	findings: Finding[];
@@ -25,19 +22,20 @@ export interface Problem {
 	findings: Finding[];
 }
 
-export function checkChanges(changes: Change[]): Problem[] {
+/** `threshold` is the score a new file must reach (config.ts). */
+export function checkChanges(changes: Change[], threshold: number): Problem[] {
 	return changes
 		.flatMap((change) => {
-			const message = problemWith(change);
+			const message = problemWith(change, threshold);
 			return message ? [{ path: change.path, message, findings: change.now.findings }] : [];
 		})
 		.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
-function problemWith({ now, base }: Change): string | undefined {
+function problemWith({ now, base }: Change, threshold: number): string | undefined {
 	if (!base) {
-		return now.score < THRESHOLD
-			? `is new and scores ${now.score}; new files must score ${THRESHOLD}`
+		return now.score < threshold
+			? `is new and scores ${now.score}; new files must score ${threshold}`
 			: undefined;
 	}
 	return now.score < base.score

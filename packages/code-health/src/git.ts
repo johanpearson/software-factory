@@ -24,9 +24,12 @@ function git(repo: Pick<Repo, "root">, args: string[]): string {
 
 const lines = (out: string) => out.split("\n").filter(Boolean) as RepoPath[];
 
-export function openRepo(roots: string[]): Repo {
-	const root = git({ root: process.cwd() as RepoRoot }, ["rev-parse", "--show-toplevel"]).trim();
-	return { root: root as RepoRoot, roots: roots as RepoPath[] };
+/** The top of the working tree that holds the current directory. */
+export function findRepoRoot(): RepoRoot {
+	return git({ root: process.cwd() as RepoRoot }, [
+		"rev-parse",
+		"--show-toplevel",
+	]).trim() as RepoRoot;
 }
 
 /** Where this branch left `ref`; undefined when `ref` is not available locally. */
