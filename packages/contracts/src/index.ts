@@ -11,6 +11,7 @@ export * from "./assessment.ts";
 export * from "./auth.ts";
 export * from "./front-matter.ts";
 export * from "./ideas.ts";
+export { branchOwners } from "./parallel-issues.ts";
 export * from "./products.ts";
 export * from "./runs.ts";
 export * from "./step-variables.ts";

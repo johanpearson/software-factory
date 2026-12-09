@@ -1,11 +1,17 @@
-# Stage 2: turn an accepted idea into a PRD, an MVP scope and user stories, then the operator
-# decides at the Product scope gate. {productId} and {ideaId} are filled in from the run context
-# when the job starts. The product's name and the idea (title, description, tags) are in that
-# context too. Both writing steps commit to the run's branch; the gate binds every document.
+# Stage 2: turn an accepted idea into a PRD and personas, then an MVP scope and user stories, then
+# the operator decides at the Product scope gate. {productId} and {ideaId} are filled in from the
+# run context when the job starts. The product's name and the idea (title, description, tags) are
+# in that context too. `draft` runs the PRD and the personas as branches: neither reads the other,
+# and `scope` reads both. Every writing step commits to the run's branch; the gate binds them all.
 key: product.define
-version: 1
-start: prd
+version: 2
+start: draft
 steps:
+  draft:
+    type: parallel
+    branches: [prd, personas]
+    next:
+      - to: scope
   prd:
     type: agent_task
     role: product_manager
@@ -32,14 +38,43 @@ steps:
       - type: product_prd
         path: products/{productId}/docs/product/prd.md
     next:
-      - to: scope
+      - to: $join
+  personas:
+    type: agent_task
+    role: ux_researcher
+    deadlineSeconds: 7200
+    instructions: |
+      Write the personas for the product in the run context.
+
+      Read the approved opportunity assessment at ideas/{ideaId}/opportunity-assessment.md first.
+      If it is not in your working directory, say so in your final sentence and use the idea in the
+      run context alone. A PRD is being written for the same product at the same time; do not
+      wait for it or read it.
+
+      Use the Write tool to create products/{productId}/docs/product/personas.md. Start with a
+      `# ` title line, then one `##` section per persona, two or three in all. For each persona:
+      1. Who they are and the situation they are in when the product matters to them.
+      2. What they are trying to get done, and what they use for it today.
+      3. What frustrates them about that, and what would make them switch.
+      4. Evidence: what each point rests on, with a source for anything from the web. Label
+         anything you inferred as an inference.
+
+      End with a `## Not served` section naming who the product is not for. Keep it short enough
+      to read in five minutes. Do not run git. The worker commits the file for you. Finish by
+      naming the personas in one sentence.
+    produces:
+      - type: product_personas
+        path: products/{productId}/docs/product/personas.md
+    next:
+      - to: $join
   scope:
     type: agent_task
     role: product_manager
     deadlineSeconds: 7200
     instructions: |
       Cut the PRD at products/{productId}/docs/product/prd.md down to an MVP and break it into
-      user stories. Read the PRD first; it is on this run's branch.
+      user stories. Read the PRD and the personas at products/{productId}/docs/product/personas.md
+      first; both are on this run's branch. Write each story for one of those personas, by name.
 
       1. Use the Write tool to create products/{productId}/docs/product/mvp.md. Say what is in the
          first release and what is out, and why. Every requirement in the PRD is either in, out or
@@ -74,13 +109,15 @@ steps:
     kind: stage_gate
     risk: low
     requestedAction: Approve or reject this product scope
-    reason: Product scope gate. Read the PRD, the MVP scope and the stories on this card, then decide.
-    bind: [prd, scope]
+    reason: >-
+      Product scope gate. Read the PRD, the personas, the MVP scope and the stories on this card,
+      then decide.
+    bind: [prd, personas, scope]
     next:
       - when: { outcome: approved }
         to: merge
       - when: { outcome: changes_requested }
-        to: prd
+        to: draft
       - when: { outcome: rejected }
         to: $reject
   # The approved documents reach the default branch, so later stages can read them. The worker

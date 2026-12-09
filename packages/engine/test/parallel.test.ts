@@ -125,6 +125,37 @@ describe("a parallel step", () => {
 		expect(await runRow(db, runId)).toMatchObject({ status: "cancelled" });
 	});
 
+	it("runs every branch again after a change request, each with the operator's reason", async () => {
+		const { workerId } = await enrolWorker();
+		const runId = await parallelRun();
+		for (const _ of ["prd", "personas"]) {
+			const job = await leaseFor(workerId, runId);
+			expect(job.runContext).not.toHaveProperty("revision");
+			await finish(workerId, job.stepRunId);
+		}
+		const [gate] = (await engine.approvals.list({ status: "pending" })).filter(
+			(a) => a.runId === runId,
+		);
+		if (!gate) throw new Error("no gate");
+		await engine.approvals.decide(
+			gate.id,
+			{ decision: "changes_requested", reason: "Sharper" },
+			operator,
+		);
+
+		// The second visit does not count the first visit's successes, so both branches run again.
+		for (const stepKey of ["prd", "personas"]) {
+			const job = await leaseFor(workerId, runId);
+			expect(job.stepKey).toBe(stepKey);
+			expect(job.runContext).toMatchObject({ revision: { reason: "Sharper" } });
+			await finish(workerId, job.stepRunId);
+		}
+		expect(await runRow(db, runId)).toMatchObject({
+			status: "waiting_approval",
+			current_step_key: "review",
+		});
+	});
+
 	it("shows the branches on the run detail", async () => {
 		const runId = await parallelRun();
 		const detail = await engine.runs.get(runId);

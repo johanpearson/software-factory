@@ -73,7 +73,7 @@ Each stage is a workflow (or a small set of them). Each one ends in an approval 
 | Stage | Workflow key | Main roles | Outputs (artefacts in git) | Gate |
 |---|---|---|---|---|
 | 1 Idea & opportunity | `opportunity.assess` | Product Researcher, Business Analyst | `opportunity-assessment.md`: market, competitors, feasibility, commercial potential, risks, verdict | **Opportunity acceptance** |
-| 2 Product definition | `product.define` | Product Manager, UX Researcher | `prd.md`, `mvp.md`, `stories/*.md` with acceptance criteria | **Product scope** |
+| 2 Product definition | `product.define` | Product Manager, UX Researcher | `prd.md` and `personas.md` (in parallel), then `mvp.md` and `stories/*.md` with acceptance criteria | **Product scope** |
 | 3 Architecture | `architecture.design` | Software Architect, Security Engineer, Database Specialist | `architecture.md`, `adr/*.md`, API sketch, domain model, NFRs | **Architecture** |
 | 4 UI/UX | `design.create` | UX Researcher, UI Designer | journeys, IA, Stitch project link, `DESIGN.md`, prototype URL, validation notes | **Design** |
 | 5 Prototype | `prototype.build` | Frontend + Backend Developer | Running prototype branch, review notes | **Prototype acceptance** |

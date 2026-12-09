@@ -1,6 +1,6 @@
-// The shipped Stage 2 workflow, run through the real engine with a fake worker (issue #126): a
-// product is defined by a PRD step and a scope step, the operator decides one gate over both
-// documents, and the product's status follows the decision.
+// The shipped Stage 2 workflow, run through the real engine with a fake worker (issues #126, #128):
+// a product is defined by PRD and personas branches and then a scope step, the operator decides
+// one gate over every document, and the product's status follows the decision.
 import {
 	AgentTaskStep,
 	type ArtefactRef,
@@ -19,7 +19,7 @@ const operator = { type: "operator", id: "operator" } as const;
 /** A document the fake worker commits: its path and the artefact type the step declares for it. */
 interface Doc {
 	path: string;
-	type: "product_prd" | "product_scope" | "product_story";
+	type: "product_prd" | "product_personas" | "product_scope" | "product_story";
 }
 
 /** A started run; the object form keeps the run id from being passed around as a bare string. */
@@ -84,6 +84,7 @@ function docsOf(product: ProductView) {
 	const base = `products/${product.id}/docs/product`;
 	return {
 		prd: { path: `${base}/prd.md`, type: "product_prd" },
+		personas: { path: `${base}/personas.md`, type: "product_personas" },
 		mvp: { path: `${base}/mvp.md`, type: "product_scope" },
 		story: { path: `${base}/stories/us-001.md`, type: "product_story" },
 	} satisfies Record<string, Doc>;
@@ -94,7 +95,7 @@ let commits = 0;
 const nextCommit = () => (++commits).toString(16).padStart(40, "0");
 
 /** Plays the worker for one writing step: commits the files and reports them. */
-async function writeStep(run: Started, files: Doc[]): Promise<{ commit: string }> {
+async function writeStep(run: Started, files: Doc[]): Promise<{ commit: string; job: JobLease }> {
 	const job = await lease(run);
 	const step = expandStep(AgentTaskStep.parse(job.step), job.runContext);
 	expect(step.produces.map((p) => p.type)).toEqual(
@@ -110,15 +111,16 @@ async function writeStep(run: Started, files: Doc[]): Promise<{ commit: string }
 		{ stepRunId: job.stepRunId, workerId },
 		{ status: "completed", outcome: "done", artefacts },
 	);
-	return { commit };
+	return { commit, job };
 }
 
-/** The run, taken through both writing steps to the gate. */
+/** The run, taken through every writing step to the gate. */
 async function atGate() {
 	const product = await draftProduct();
 	const run = await engine.products.define(product.id, operator);
 	const docs = docsOf(product);
 	await writeStep(run, [docs.prd]);
+	await writeStep(run, [docs.personas]);
 	const scope = await writeStep(run, [docs.mvp, docs.story]);
 	const pending = await engine.approvals.list({ status: "pending" });
 	const gate = pending.find((a) => a.runId === run.runId);
@@ -167,11 +169,22 @@ describe("product.define", () => {
 		await expect(engine.products.define(product.id, operator)).rejects.toThrow(/only a draft/);
 	});
 
-	it("binds the gate to the documents of both steps", async () => {
+	it("writes the personas as a ux_researcher branch beside the PRD", async () => {
+		const product = await draftProduct();
+		const run = await engine.products.define(product.id, operator);
+		await writeStep(run, [docsOf(product).prd]);
+		const job = await lease(run);
+		const step = expandStep(AgentTaskStep.parse(job.step), job.runContext);
+		expect(job.stepKey).toBe("personas");
+		expect(step.role).toBe("ux_researcher");
+		expect(step.produces.map((p) => p.path)).toEqual([docsOf(product).personas.path]);
+	});
+
+	it("binds the gate to the documents of every writing step", async () => {
 		const { product, gate } = await atGate();
 		const docs = docsOf(product);
 		expect(gate.artefacts.map((a) => a.path).sort()).toEqual(
-			[docs.mvp.path, docs.prd.path, docs.story.path].sort(),
+			[docs.mvp.path, docs.personas.path, docs.prd.path, docs.story.path].sort(),
 		);
 	});
 
@@ -193,12 +206,17 @@ describe("product.define", () => {
 		await expect(engine.products.define(product.id, operator)).resolves.toHaveProperty("runId");
 	});
 
-	it("asking for changes keeps the product defining and returns to the PRD step", async () => {
+	it("asking for changes keeps the product defining and reruns both branches with the reason", async () => {
 		const { product, run, gate } = await atGate();
 		await decide(gate, { decision: "changes_requested", reason: "Cut the scope" });
 		expect(await statusOf(product)).toBe("defining");
-		const again = await lease(run);
-		expect(again.runContext).toMatchObject({ revision: { reason: "Cut the scope" } });
-		expect(AgentTaskStep.parse(again.step).produces[0]?.type).toBe("product_prd");
+		const docs = docsOf(product);
+		for (const doc of [docs.prd, docs.personas]) {
+			const again = await writeStep(run, [doc]);
+			expect(again.job.runContext).toMatchObject({ revision: { reason: "Cut the scope" } });
+		}
+		const scope = await lease(run);
+		expect(scope.stepKey).toBe("scope");
+		expect(scope.runContext).not.toHaveProperty("revision");
 	});
 });

@@ -1,4 +1,4 @@
-import { bindTargets, type Step, type WorkflowDefinition } from "@factory/contracts";
+import { bindTargets, branchOwners, type Step, type WorkflowDefinition } from "@factory/contracts";
 import { approval, stepRun, workflowRun } from "@factory/db";
 import { and, eq, sql } from "drizzle-orm";
 import { bindToStep } from "./bind-to-step.ts";
@@ -115,6 +115,8 @@ async function openApproval(
 async function recordEntered(ctx: EngineContext, tx: Tx, request: EnterStepRequest) {
 	const step = stepOf(request);
 	const entered = await insertStepRun(tx.db, request);
+	// Recorded so the revision lookup can tell which visit to a parallel step a branch belongs to.
+	const branchOf = branchOwners(request.def.steps).get(request.stepKey);
 	await event(tx.db, {
 		runId: request.runId,
 		stepRunId: entered.id,
@@ -124,6 +126,7 @@ async function recordEntered(ctx: EngineContext, tx: Tx, request: EnterStepReque
 			type: step.type,
 			attempt: entered.attempt,
 			delaySeconds: request.delaySeconds,
+			...(branchOf ? { branchOf } : {}),
 		},
 	});
 	if (isTask(step)) {

@@ -118,7 +118,7 @@ test("operator promotes an accepted idea and opens the new product (#125)", asyn
 	await page.getByRole("button", { name: "Define product" }).click();
 	await expect(page.getByText("Status: defining")).toBeVisible();
 	await page.getByRole("link", { name: "Open the definition run" }).click();
-	await expect(page.getByRole("heading", { name: "product.define v1" })).toBeVisible();
+	await expect(page.getByRole("heading", { name: "product.define v2" })).toBeVisible();
 	await page.goBack();
 
 	// The detail page also has an "All products" link, so "Products" would match twice.
