@@ -10,6 +10,7 @@ export * from "./approvals.ts";
 export * from "./assessment.ts";
 export * from "./auth.ts";
 export * from "./ideas.ts";
+export * from "./products.ts";
 export * from "./runs.ts";
 export * from "./step-variables.ts";
 export * from "./usage.ts";

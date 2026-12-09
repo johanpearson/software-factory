@@ -19,6 +19,7 @@ import {
 } from "./context.ts";
 import { IdeasApi } from "./ideas-api.ts";
 import { expireLeases } from "./lease-end.ts";
+import { ProductsApi } from "./products-api.ts";
 import { RunsApi } from "./runs-api.ts";
 import { applyStepEvent } from "./step-events.ts";
 import { transaction } from "./unit-of-work.ts";
@@ -76,6 +77,7 @@ export class WorkflowEngine {
 	readonly runs: RunsApi;
 	readonly approvals: ApprovalsApi;
 	readonly ideas: IdeasApi;
+	readonly products: ProductsApi;
 	/** Enrolment, authentication and the job lease cycle. */
 	readonly workers: WorkersApi;
 	readonly usage: UsageApi;
@@ -89,6 +91,7 @@ export class WorkflowEngine {
 		this.runs = new RunsApi(this.#ctx);
 		this.approvals = new ApprovalsApi(this.#ctx);
 		this.ideas = new IdeasApi(this.#ctx);
+		this.products = new ProductsApi(this.#ctx);
 		this.workers = new WorkersApi(this.#ctx);
 		this.usage = new UsageApi(this.#ctx);
 		this.#pollingIntervalSeconds = options.pollingIntervalSeconds ?? 2;

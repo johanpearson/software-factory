@@ -26,6 +26,7 @@ import {
 	billingTypes,
 	ideaStatuses,
 	leaseEndReasons,
+	productStatuses,
 	riskLevels,
 	runStatuses,
 	stepStatuses,
@@ -40,8 +41,6 @@ function oneOf(column: string, values: readonly string[]) {
 	return sql.raw(`${column} in (${values.map((v) => `'${v}'`).join(", ")})`);
 }
 
-// Workflow definitions are data (docs/spikes/2026-12-02-dbos-vs-own-engine.md). A row is
-// immutable once a run references it; a changed definition is a new version.
 // An idea before it is a product (domain model 05). Its documents live in git; this row holds
 // state and the headline numbers copied from the approved assessment, so the list needs no git read.
 export const idea = pgTable(
@@ -72,6 +71,28 @@ export const idea = pgTable(
 	],
 );
 
+// An accepted idea that became a product; documents stay at `repo`/`docs_path` (the incubator for now).
+export const product = pgTable(
+	"product",
+	{
+		id: uuid("id").primaryKey().defaultRandom(),
+		ideaId: uuid("idea_id")
+			.notNull()
+			.references(() => idea.id),
+		name: text("name").notNull(),
+		status: text("status").notNull().default("draft"),
+		repo: text("repo").notNull(),
+		docsPath: text("docs_path").notNull(),
+		createdAt: createdAt(),
+		updatedAt: ts("updated_at").notNull().defaultNow(),
+	},
+	(t) => [
+		check("product_status_ck", oneOf("status", productStatuses)),
+		uniqueIndex("product_idea_uq").on(t.ideaId),
+	],
+);
+
+// Definitions are data (spike 2026-12-02-dbos-vs-own-engine); a changed definition is a new version.
 export const workflowDefinition = pgTable(
 	"workflow_definition",
 	{

@@ -59,6 +59,7 @@ const app = buildApp(
 			authenticate: firstOf(operatorAuth.authenticate, createWorkerAuthenticate(engine)),
 		},
 		artefacts: githubArtefacts,
+		incubatorRepo: config.FACTORY_INCUBATOR_REPO,
 	},
 	log,
 );
