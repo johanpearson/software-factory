@@ -39,7 +39,7 @@ repositories or on different branches have no single commit to merge, so that ga
 
 ## Parallel steps
 
-A `parallel` step has `branches: [a, b, …]` (two or more `agent_task` steps) and `next`. Every branch must end with `next: [{ to: $join }]`, may not be the start step, and may not be entered from anywhere else. The parallel step continues to its `next` once every branch has succeeded, and fails the run if one fails after its retries. Branches share the run's worktree, so they run one at a time, in the order listed: use this when the branches do not depend on each other, not for speed. An approval can `bind` the branches like any other step.
+A `parallel` step has `branches: [a, b, …]` (two or more `agent_task` steps) and `next`. Every branch must end with `next: [{ to: $join }]`, may not be the start step, and may not be entered from anywhere else. The parallel step continues to its `next` once every branch has succeeded, and fails the run if one fails after its retries. Branches share the run's worktree, so they run one at a time, in the order listed: use this when the branches do not depend on each other, not for speed. An approval can `bind` the branches like any other step. When asking for changes sends the run back to a parallel step, every branch runs again and gets the operator's reason; the step after the join does not.
 
 ```yaml
 fan:
@@ -80,19 +80,22 @@ sent back.
 
 ## product.define
 
-Stage 2 for a promoted product, started by **Define product** on the product page. Two
-`product_manager` steps write documents under `products/<product id>/docs/product/`, then the
-operator decides at the Product scope gate, which binds every document from both steps:
+Stage 2 for a promoted product, started by **Define product** on the product page. The `draft`
+parallel step runs `prd` and `personas` as branches, which do not read each other. Then `scope`
+reads both and writes the MVP and the stories. Every document goes under
+`products/<product id>/docs/product/`, and the operator decides at the Product scope gate, which
+binds the documents of all three steps:
 
-| Step | Writes | Artefact type |
-|---|---|---|
-| `prd` | `prd.md` | `product_prd` |
-| `scope` | `mvp.md` | `product_scope` |
-| `scope` | `stories/*.md` | `product_story` |
+| Step | Role (tool profile) | Writes | Artefact type |
+|---|---|---|---|
+| `prd` | `product_manager` (`author`) | `prd.md` | `product_prd` |
+| `personas` | `ux_researcher` (`research`) | `personas.md` | `product_personas` |
+| `scope` | `product_manager` (`author`) | `mvp.md` | `product_scope` |
+| `scope` | `product_manager` (`author`) | `stories/*.md` | `product_story` |
 
 The run context carries `productId`, `ideaId`, the product's `name` and the idea's `title`,
-`description` and `tags`. The `author` tool profile can write only the paths a step declares, so
-the agents cannot write anywhere else.
+`description` and `tags`. Both tool profiles can write only the paths a step declares, so the
+agents cannot write anywhere else. The `research` profile can also search and fetch from the web.
 
 Each story starts with this front matter and has an `## Acceptance criteria` section with at least
 one list item. The worker refuses to commit a story that does not:
@@ -105,5 +108,6 @@ title: Capture an idea from the command line
 ```
 
 The decision sets the product's status: approve makes it `defined`, reject sets it back to
-`draft`, and asking for changes returns to `prd` with the reason and leaves it `defining`. A run
+`draft`, and asking for changes returns to `draft`, where both branches run again with the reason,
+and leaves it `defining`. A run
 that fails or is cancelled while the product is `defining` does not change it yet.

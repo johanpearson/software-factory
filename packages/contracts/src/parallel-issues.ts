@@ -11,15 +11,20 @@ interface Graph {
 	owners: Map<string, string>;
 }
 
-/** The first claim on a branch wins; a second claim is reported by `branchIssues`. */
-function graphOf(steps: Steps): Graph {
+/**
+ * The parallel step each branch belongs to, by branch key. In a valid definition each branch has
+ * one owner; otherwise the first claim wins and `branchIssues` reports the second.
+ */
+export function branchOwners(steps: Steps): Map<string, string> {
 	const owners = new Map<string, string>();
 	for (const [key, step] of Object.entries(steps)) {
 		if (step.type !== "parallel") continue;
 		for (const branch of step.branches) if (!owners.has(branch)) owners.set(branch, key);
 	}
-	return { steps, owners };
+	return owners;
 }
+
+const graphOf = (steps: Steps): Graph => ({ steps, owners: branchOwners(steps) });
 
 interface BranchSlot {
 	parallelKey: string;

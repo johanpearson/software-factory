@@ -1,5 +1,10 @@
 // Read-only run queries for the dashboard. Like approvals.ts, these take an open `Db`.
-import { type RunDetail, type RunSummary, WorkflowDefinition } from "@factory/contracts";
+import {
+	branchOwners,
+	type RunDetail,
+	type RunSummary,
+	WorkflowDefinition,
+} from "@factory/contracts";
 import {
 	approval,
 	approvalArtefact,
@@ -48,12 +53,7 @@ async function parallelOwners(db: Db, runId: string): Promise<Map<string, string
 		.from(workflowRun)
 		.innerJoin(workflowDefinition, eq(workflowDefinition.id, workflowRun.definitionId))
 		.where(eq(workflowRun.id, runId));
-	const owners = new Map<string, string>();
-	if (!row) return owners;
-	for (const [key, step] of Object.entries(WorkflowDefinition.parse(row.definition).steps)) {
-		if (step.type === "parallel") for (const branch of step.branches) owners.set(branch, key);
-	}
-	return owners;
+	return row ? branchOwners(WorkflowDefinition.parse(row.definition).steps) : new Map();
 }
 
 /** Returns null when the run does not exist. */

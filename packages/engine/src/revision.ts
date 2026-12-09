@@ -1,5 +1,5 @@
 import { approval, runEvent, type schema } from "@factory/db";
-import { and, asc, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, lt, lte, type SQL, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { boundArtefacts } from "./artefact-queries.ts";
 
@@ -14,56 +14,72 @@ export interface RevisionRequest {
 	previousArtefacts: { type: string; repo: string; path: string }[];
 }
 
+interface Entered {
+	stepKey: string;
+	/** The parallel step it was entered as a branch of, if any. */
+	branchOf: string | null;
+}
+
+// What the lookups below read from a run event's payload. Each reads only the fields its event
+// type carries; the others come back null.
+const eventColumns = {
+	id: runEvent.id,
+	stepKey: sql<string>`${runEvent.payload}->>'stepKey'`,
+	branchOf: sql<string | null>`${runEvent.payload}->>'branchOf'`,
+	approvalId: sql<string>`${runEvent.payload}->>'approvalId'`,
+};
+
+/** Run events matching a filter, newest first or oldest first. */
+function eventsWhere(db: Db, query: { filter: SQL | undefined; newestFirst: boolean }) {
+	return db
+		.select(eventColumns)
+		.from(runEvent)
+		.where(query.filter)
+		.orderBy(query.newestFirst ? desc(runEvent.id) : asc(runEvent.id));
+}
+
 /** The step entry (or retry) this step run came from. */
 async function entryOf(db: Db, stepRunId: string) {
-	const [entry] = await db
-		.select({ id: runEvent.id, stepKey: sql<string>`${runEvent.payload}->>'stepKey'` })
-		.from(runEvent)
-		.where(
-			and(
-				eq(runEvent.stepRunId, stepRunId),
-				inArray(runEvent.type, ["step.entered", "step.retry_scheduled"]),
-			),
-		)
-		.orderBy(desc(runEvent.id))
-		.limit(1);
+	const filter = and(
+		eq(runEvent.stepRunId, stepRunId),
+		inArray(runEvent.type, ["step.entered", "step.retry_scheduled"]),
+	);
+	const [entry] = await eventsWhere(db, { filter, newestFirst: true }).limit(1);
 	return entry;
 }
 
-interface NeighbourQuery {
-	runId: string;
-	type: "approval.decided" | "step.entered";
-	/** `before` finds the nearest earlier event, `after` the nearest later one. */
-	side: "before" | "after";
-	eventId: number;
-}
-
-/** The run's nearest event of one type on one side of another event. */
-async function neighbourEvent({ runId, type, side, eventId }: NeighbourQuery, db: Db) {
-	const before = side === "before";
-	const [found] = await db
-		.select({
-			id: runEvent.id,
-			stepKey: sql<string>`${runEvent.payload}->>'stepKey'`,
-			approvalId: sql<string>`${runEvent.payload}->>'approvalId'`,
-		})
-		.from(runEvent)
-		.where(
-			and(
-				eq(runEvent.runId, runId),
-				eq(runEvent.type, type),
-				before ? lt(runEvent.id, eventId) : gt(runEvent.id, eventId),
-			),
-		)
-		.orderBy(before ? desc(runEvent.id) : asc(runEvent.id))
-		.limit(1);
+/** The run's last approval decision before an event. */
+async function decisionBefore(db: Db, at: { runId: string; eventId: number }) {
+	const filter = and(
+		eq(runEvent.runId, at.runId),
+		eq(runEvent.type, "approval.decided"),
+		lt(runEvent.id, at.eventId),
+	);
+	const [found] = await eventsWhere(db, { filter, newestFirst: true }).limit(1);
 	return found;
 }
 
-/** The key of the step the run entered first after the event, if it entered one. */
-async function firstStepAfter(db: Db, after: Pick<NeighbourQuery, "runId" | "eventId">) {
-	const entered = await neighbourEvent({ ...after, type: "step.entered", side: "after" }, db);
-	return entered?.stepKey;
+/** The steps the run entered after one event and up to another, oldest first. */
+function enteredBetween(db: Db, span: { runId: string; afterId: number; upToId: number }) {
+	const filter = and(
+		eq(runEvent.runId, span.runId),
+		eq(runEvent.type, "step.entered"),
+		gt(runEvent.id, span.afterId),
+		lte(runEvent.id, span.upToId),
+	);
+	return eventsWhere(db, { filter, newestFirst: false });
+}
+
+/**
+ * Whether an entry is the one the operator's request sent the run to: the first step entered
+ * after the decision, or a branch of it when that step is a parallel step and the run has entered
+ * nothing but its branches since.
+ */
+function answersDecision(entry: Entered, since: readonly Entered[]): boolean {
+	const [first, ...rest] = since;
+	if (!first) return false;
+	if (entry.branchOf === null) return first.stepKey === entry.stepKey;
+	return first.stepKey === entry.branchOf && rest.every((e) => e.branchOf === entry.branchOf);
 }
 
 const clipReason = (reason: string): string =>
@@ -76,8 +92,9 @@ const clipReason = (reason: string): string =>
  *
  * Derived from the run's event log when the job is leased, so there is no second copy of the
  * reason to keep in step with the approval. A step qualifies when the last decision before it was
- * `changes_requested` and it is the first step entered after that decision. Retries of that step
- * keep the reason, because they are not new entries; the step after it does not get it.
+ * `changes_requested` and it is the first step entered after that decision, or a branch of that
+ * step when it is a parallel step. Retries keep the reason, because they are not new entries; the
+ * step after it does not get it.
  */
 export async function revisionRequestFor(
 	db: Db,
@@ -86,18 +103,15 @@ export async function revisionRequestFor(
 ): Promise<RevisionRequest | null> {
 	const entry = await entryOf(db, stepRunId);
 	if (!entry) return null;
-	const decided = await neighbourEvent(
-		{ runId, type: "approval.decided", side: "before", eventId: entry.id },
-		db,
-	);
+	const decided = await decisionBefore(db, { runId, eventId: entry.id });
 	if (!decided) return null;
 
-	const firstStepKey = await firstStepAfter(db, { runId, eventId: decided.id });
+	const since = await enteredBetween(db, { runId, afterId: decided.id, upToId: entry.id });
 	const [row] = await db
 		.select({ status: approval.status, reason: approval.decisionReason })
 		.from(approval)
 		.where(eq(approval.id, decided.approvalId));
-	if (row?.status !== "changes_requested" || firstStepKey !== entry.stepKey) return null;
+	if (row?.status !== "changes_requested" || !answersDecision(entry, since)) return null;
 
 	const artefacts = await boundArtefacts(db, decided.approvalId);
 	return {

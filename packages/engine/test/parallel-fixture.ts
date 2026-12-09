@@ -24,7 +24,11 @@ export function parallelDefinition(key: string, retryMax = 1) {
 				risk: "low",
 				requestedAction: "Approve",
 				reason: "Gate",
-				next: [{ when: { outcome: "approved" }, to: "$succeed" }, { to: "$reject" }],
+				next: [
+					{ when: { outcome: "approved" }, to: "$succeed" },
+					{ when: { outcome: "changes_requested" }, to: "fan" },
+					{ to: "$reject" },
+				],
 			},
 		},
 	} satisfies WorkflowDefinitionInput;
