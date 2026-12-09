@@ -60,7 +60,6 @@ async function expectAssessmentReadable(card: Locator) {
 
 test("operator captures an idea and starts its assessment", async () => {
 	await goTo("Ideas");
-	await expect(page.getByText("No ideas yet.")).toBeVisible();
 
 	// Capturing lands on the idea, where the assessment starts.
 	await captureIdea({
@@ -98,6 +97,26 @@ test("operator edits a captured idea, archives it and finds it with the archived
 	// The status filter narrows the list: this idea is captured, not accepted.
 	await page.getByLabel("Status").selectOption("accepted");
 	await expect(page.getByRole("link", { name: "Fixed idea" })).toHaveCount(0);
+});
+
+test("operator promotes an accepted idea and opens the new product (#125)", async () => {
+	await goTo("Products");
+	await expect(page.getByText("No products yet.")).toBeVisible();
+
+	await goTo("Ideas");
+	await page.getByRole("link", { name: "Accepted e2e idea" }).click();
+	await page.getByLabel("Product name").fill("E2E product");
+	await page.getByRole("button", { name: "Create product" }).click();
+
+	// Promoting lands on the product, which links back to its idea.
+	await expect(page.getByRole("heading", { name: "E2E product" })).toBeVisible();
+	await expect(page.getByText("Status: draft")).toBeVisible();
+	await expect(page.getByRole("link", { name: "Accepted e2e idea" })).toBeVisible();
+	await expect(page.getByText("e2e/incubator")).toBeVisible();
+
+	// The detail page also has an "All products" link, so "Products" would match twice.
+	await page.goto("/#/products");
+	await expectRow(/E2E product\s+draft/);
 });
 
 test("operator signs in, finds the run, approves it with a reason", async () => {

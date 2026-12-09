@@ -4,6 +4,8 @@ export type Route =
 	| { kind: "run"; id: string }
 	| { kind: "ideas" }
 	| { kind: "idea"; id: string }
+	| { kind: "products" }
+	| { kind: "product"; id: string }
 	| { kind: "approvals" }
 	| { kind: "usage" }
 	| { kind: "not_found" };
@@ -15,13 +17,15 @@ const PAGES = new Map<string, Route>([
 	["overview", { kind: "overview" }],
 	["runs", { kind: "runs" }],
 	["ideas", { kind: "ideas" }],
+	["products", { kind: "products" }],
 	["approvals", { kind: "approvals" }],
 	["usage", { kind: "usage" }],
 ]);
 /** Sections whose second path segment is the id of one item. */
-const ITEMS = new Map<string, "run" | "idea">([
+const ITEMS = new Map<string, "run" | "idea" | "product">([
 	["runs", "run"],
 	["ideas", "idea"],
+	["products", "product"],
 ]);
 
 /** Hash routing: no server rewrite rules, and nothing here ever reaches the API. */

@@ -3,6 +3,7 @@ import { apiGet } from "../api.ts";
 import { useResource } from "../resource.ts";
 import { IdeaActions } from "./IdeaActions.tsx";
 import { Loadable } from "./Loadable.tsx";
+import { PromoteIdea } from "./PromoteIdea.tsx";
 import { StartAssessment } from "./StartAssessment.tsx";
 import { Time } from "./Time.tsx";
 
@@ -42,6 +43,7 @@ export function IdeaDetail({ id }: { id: string }) {
 									: `This idea is ${idea.status}.`}
 							</p>
 						)}
+						{idea.status === "accepted" && <PromoteIdea idea={idea} />}
 					</>
 				)}
 			</Loadable>
