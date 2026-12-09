@@ -16,6 +16,10 @@ export interface EnterStepRequest {
 }
 
 type ApprovalStep = Extract<Step, { type: "approval" }>;
+type TaskStep = Extract<Step, { type: "agent_task" | "merge" }>;
+
+const isTask = (step: Step): step is TaskStep =>
+	step.type === "agent_task" || step.type === "merge";
 
 interface EnteredStep {
 	id: string;
@@ -34,12 +38,15 @@ async function nextAttempt(db: Db, request: EnterStepRequest): Promise<number> {
 	return attempt + 1;
 }
 
+// A parallel step has no job of its own; it is running as soon as its first branch is queued.
+const initialStatus = (step: Step): StepStatus =>
+	step.type === "approval" ? "waiting_approval" : isTask(step) ? "queued" : "running";
+
 async function insertStepRun(db: Db, request: EnterStepRequest): Promise<EnteredStep> {
 	const step = stepOf(request);
-	const isTask = step.type !== "approval";
-	const status: StepStatus = isTask ? "queued" : "waiting_approval";
+	const status = initialStatus(step);
 	const attempt = await nextAttempt(db, request);
-	const deadline = isTask
+	const deadline = isTask(step)
 		? new Date(Date.now() + (request.delaySeconds + step.deadlineSeconds) * 1000)
 		: null;
 	const [row] = await db
@@ -59,7 +66,7 @@ async function insertStepRun(db: Db, request: EnterStepRequest): Promise<Entered
 
 function markRunEntered(db: Db, request: EnterStepRequest) {
 	const step = stepOf(request);
-	const runStatus: RunStatus = step.type !== "approval" ? "running" : "waiting_approval";
+	const runStatus: RunStatus = step.type === "approval" ? "waiting_approval" : "running";
 	return db
 		.update(workflowRun)
 		.set({
@@ -104,15 +111,10 @@ async function openApproval(
 	});
 }
 
-/** Starts a visit to a step: its step run, the run's new status, and the job or approval. */
-export async function enterStep(
-	ctx: EngineContext,
-	tx: Tx,
-	request: EnterStepRequest,
-): Promise<void> {
+/** Inserts the step run, logs it, and queues its job when it is a task. */
+async function recordEntered(ctx: EngineContext, tx: Tx, request: EnterStepRequest) {
 	const step = stepOf(request);
 	const entered = await insertStepRun(tx.db, request);
-	await markRunEntered(tx.db, request);
 	await event(tx.db, {
 		runId: request.runId,
 		stepRunId: entered.id,
@@ -124,14 +126,43 @@ export async function enterStep(
 			delaySeconds: request.delaySeconds,
 		},
 	});
-	if (step.type !== "approval") {
+	if (isTask(step)) {
 		await enqueueAgentTask(ctx, tx, {
 			runId: request.runId,
 			stepRunId: entered.id,
 			delaySeconds: request.delaySeconds,
 			step,
 		});
-	} else {
+	}
+	return entered;
+}
+
+/**
+ * Starts a branch of the parallel step the run is on. The run keeps pointing at the parallel
+ * step; only the branch gets a step run and a job.
+ */
+export async function enterBranch(
+	ctx: EngineContext,
+	tx: Tx,
+	request: EnterStepRequest,
+): Promise<void> {
+	await recordEntered(ctx, tx, request);
+}
+
+/** Starts a visit to a step: its step run, the run's new status, and the job or approval. */
+export async function enterStep(
+	ctx: EngineContext,
+	tx: Tx,
+	request: EnterStepRequest,
+): Promise<void> {
+	const step = stepOf(request);
+	const entered = await recordEntered(ctx, tx, request);
+	await markRunEntered(tx.db, request);
+	if (step.type === "approval") {
 		await openApproval(tx.db, { request, stepRunId: entered.id, step });
+	} else if (step.type === "parallel") {
+		const [first] = step.branches;
+		if (first === undefined) throw new Error("parallel step without branches");
+		await enterBranch(ctx, tx, { ...request, stepKey: first, delaySeconds: 0, retry: false });
 	}
 }

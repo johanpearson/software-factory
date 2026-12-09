@@ -1,5 +1,5 @@
 // Read-only run queries for the dashboard. Like approvals.ts, these take an open `Db`.
-import type { RunDetail, RunSummary } from "@factory/contracts";
+import { type RunDetail, type RunSummary, WorkflowDefinition } from "@factory/contracts";
 import {
 	approval,
 	approvalArtefact,
@@ -41,6 +41,21 @@ export async function loadRuns(
 	}));
 }
 
+/** Each branch's parallel step, for the steps of the run's pinned definition. */
+async function parallelOwners(db: Db, runId: string): Promise<Map<string, string>> {
+	const [row] = await db
+		.select({ definition: workflowDefinition.definition })
+		.from(workflowRun)
+		.innerJoin(workflowDefinition, eq(workflowDefinition.id, workflowRun.definitionId))
+		.where(eq(workflowRun.id, runId));
+	const owners = new Map<string, string>();
+	if (!row) return owners;
+	for (const [key, step] of Object.entries(WorkflowDefinition.parse(row.definition).steps)) {
+		if (step.type === "parallel") for (const branch of step.branches) owners.set(branch, key);
+	}
+	return owners;
+}
+
 /** Returns null when the run does not exist. */
 export async function loadRunDetail(db: Db, runId: string): Promise<RunDetail | null> {
 	const [run] = await loadRuns(db, { where: eq(workflowRun.id, runId), limit: 1 });
@@ -51,6 +66,7 @@ export async function loadRunDetail(db: Db, runId: string): Promise<RunDetail | 
 		.from(stepRun)
 		.where(eq(stepRun.runId, runId))
 		.orderBy(asc(stepRun.createdAt), asc(stepRun.attempt));
+	const owners = await parallelOwners(db, runId);
 	const events = await db
 		.select()
 		.from(runEvent)
@@ -77,6 +93,7 @@ export async function loadRunDetail(db: Db, runId: string): Promise<RunDetail | 
 		steps: steps.map((s) => ({
 			id: s.id,
 			stepKey: s.stepKey,
+			branchOf: owners.get(s.stepKey) ?? null,
 			status: s.status,
 			attempt: s.attempt,
 			error: s.error,

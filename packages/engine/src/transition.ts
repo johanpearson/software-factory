@@ -6,9 +6,9 @@ import { workflowRun } from "@factory/db";
 import { eq } from "drizzle-orm";
 import { closeStepRun } from "./close-step.ts";
 import type { CommandResult, EngineContext, Tx } from "./context.ts";
-import { enterStep } from "./enter-step.ts";
+import { enterBranch, enterStep } from "./enter-step.ts";
 import { ForbiddenError } from "./forbidden-error.ts";
-import { type Decision, decide, type EngineEvent } from "./reducer.ts";
+import { type Decision, decide, type EngineEvent, type StepClosing } from "./reducer.ts";
 import { event } from "./run-event.ts";
 import { type LockedRun, lockRun } from "./run-state.ts";
 
@@ -35,8 +35,10 @@ interface ApplyRequest {
 /** Why the event cannot apply to the run's current step, or null when it can. */
 function staleStepReason(locked: LockedRun, request: TransitionRequest): string | null {
 	if (request.stepRunId === undefined) return null;
-	const { current } = locked.run;
-	if (!current || current.id !== request.stepRunId) return "not the current step run";
+	const { current, branches } = locked.run;
+	if (![current, ...branches].some((s) => s?.id === request.stepRunId)) {
+		return "not the current step run";
+	}
 	forbidApprovalShortcut(locked, request);
 	return null;
 }
@@ -60,7 +62,10 @@ async function moveRun(ctx: EngineContext, tx: Tx, apply: ApplyRequest): Promise
 	const now = new Date();
 	switch (next.kind) {
 		case "enter":
-			await enterStep(ctx, tx, {
+		case "enter_branch": {
+			// A branch is started inside the parallel step; the run stays on that step.
+			const start = next.kind === "enter" ? enterStep : enterBranch;
+			await start(ctx, tx, {
 				def: apply.locked.def,
 				runId,
 				stepKey: next.stepKey,
@@ -68,6 +73,7 @@ async function moveRun(ctx: EngineContext, tx: Tx, apply: ApplyRequest): Promise
 				retry: next.retry,
 			});
 			break;
+		}
 		case "cancelling":
 			await tx.db
 				.update(workflowRun)
@@ -89,17 +95,17 @@ async function moveRun(ctx: EngineContext, tx: Tx, apply: ApplyRequest): Promise
 	}
 }
 
+/** The step runs the decision closes: the current one, then any others such as branches. */
+function closingsOf({ locked, decision }: ApplyRequest): StepClosing[] {
+	const { current } = locked.run;
+	const { closeStep, closes = [] } = decision;
+	return [...(closeStep && current ? [{ step: current, ...closeStep }] : []), ...closes];
+}
+
 async function applyDecision(ctx: EngineContext, tx: Tx, apply: ApplyRequest): Promise<void> {
-	const { current } = apply.locked.run;
-	const close = apply.decision.closeStep;
-	if (close && current) {
-		await closeStepRun(ctx, tx, {
-			def: apply.locked.def,
-			runId: apply.runId,
-			current,
-			close,
-			cause: apply.cause,
-		});
+	for (const { step, ...closing } of closingsOf(apply)) {
+		const { locked, runId, cause } = apply;
+		await closeStepRun(ctx, tx, { def: locked.def, runId, current: step, close: closing, cause });
 	}
 	await moveRun(ctx, tx, apply);
 }

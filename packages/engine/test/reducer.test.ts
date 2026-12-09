@@ -35,6 +35,7 @@ const def = parseDefinition({
 const at = (status: RunState["status"], current: CurrentStepInput | null = null): RunState => ({
 	status,
 	current: current && { id: "s1", attempt: 1, priorFailures: 0, ...current },
+	branches: [],
 });
 
 describe("decide", () => {
@@ -208,5 +209,122 @@ describe("decide", () => {
 				),
 			).toMatchObject({ kind: "ignore" });
 		});
+	});
+});
+
+describe("decide on a parallel step", () => {
+	const fan = parseDefinition({
+		key: "test.parallel",
+		version: 1,
+		start: "fan",
+		steps: {
+			fan: { type: "parallel", branches: ["a", "b"], next: [{ to: "$succeed" }] },
+			a: {
+				type: "agent_task",
+				role: "r",
+				instructions: "i",
+				retry: { max: 1, backoffSeconds: 5 },
+				next: [{ to: "$join" }],
+			},
+			b: {
+				type: "agent_task",
+				role: "r",
+				instructions: "i",
+				retry: { max: 0, backoffSeconds: 5 },
+				next: [{ to: "$join" }],
+			},
+		},
+	});
+	const owner = {
+		id: "p",
+		stepKey: "fan",
+		attempt: 1,
+		status: "running",
+		priorFailures: 0,
+	} as const;
+	const branch = (b: Pick<CurrentStep, "id" | "stepKey" | "status">): CurrentStep => ({
+		attempt: 1,
+		priorFailures: 0,
+		...b,
+	});
+	const state = (...branches: CurrentStep[]): RunState => ({
+		status: "running",
+		current: owner,
+		branches,
+	});
+
+	it("starts the next branch when one succeeds, and joins after the last", () => {
+		const done = { type: "step_completed", stepRunId: "a1", outcome: "done" } as const;
+		expect(
+			decide(fan, state(branch({ id: "a1", stepKey: "a", status: "running" })), done),
+		).toMatchObject({
+			closes: [{ status: "succeeded" }],
+			next: { kind: "enter_branch", stepKey: "b" },
+		});
+		const joined = decide(
+			fan,
+			state(
+				branch({ id: "a1", stepKey: "a", status: "succeeded" }),
+				branch({ id: "b1", stepKey: "b", status: "running" }),
+			),
+			{
+				type: "step_completed",
+				stepRunId: "b1",
+				outcome: "done",
+			},
+		);
+		expect(joined).toMatchObject({ next: { kind: "end", status: "succeeded" } });
+		expect(joined.kind === "apply" && joined.closes?.map((c) => [c.step.id, c.status])).toEqual([
+			["b1", "succeeded"],
+			["p", "succeeded"],
+		]);
+	});
+
+	it("retries a branch in place and fails the step when its retries are spent", () => {
+		const failed = { type: "step_failed", stepRunId: "a1", error: "x", retryable: true } as const;
+		expect(
+			decide(fan, state(branch({ id: "a1", stepKey: "a", status: "running" })), failed),
+		).toMatchObject({
+			next: { kind: "enter_branch", stepKey: "a", delaySeconds: 5, retry: true },
+		});
+		const noRetries = decide(fan, state(branch({ id: "b1", stepKey: "b", status: "running" })), {
+			...failed,
+			stepRunId: "b1",
+		});
+		expect(noRetries).toMatchObject({ next: { kind: "end", status: "failed" } });
+		expect(noRetries.kind === "apply" && noRetries.closes?.map((c) => c.status)).toEqual([
+			"failed",
+			"failed",
+		]);
+	});
+
+	it("cancels every other active branch when one fails for good", () => {
+		const decision = decide(
+			fan,
+			state(
+				branch({ id: "a1", stepKey: "a", status: "queued" }),
+				branch({ id: "b1", stepKey: "b", status: "running" }),
+			),
+			{
+				type: "step_failed",
+				stepRunId: "b1",
+				error: "x",
+				retryable: false,
+			},
+		);
+		expect(decision.kind === "apply" && decision.closes?.map((c) => [c.step.id, c.status])).toEqual(
+			[
+				["b1", "failed"],
+				["a1", "cancelled"],
+				["p", "failed"],
+			],
+		);
+	});
+
+	it("ignores events for the parallel step run itself", () => {
+		expect(
+			decide(fan, state(), { type: "step_failed", stepRunId: "p", error: "x", retryable: true })
+				.kind,
+		).toBe("ignore");
 	});
 });

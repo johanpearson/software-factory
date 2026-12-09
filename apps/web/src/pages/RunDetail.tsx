@@ -33,6 +33,7 @@ export function RunDetail({ id }: { id: string }) {
 						<ol aria-label="Step timeline">
 							{steps.map((s) => (
 								<li key={s.id}>
+									{s.branchOf && <>↳ branch of {s.branchOf}: </>}
 									{s.stepKey} (attempt {s.attempt}): {s.status}
 									{s.error && <> — {s.error}</>}
 									<AgentResult output={s.output} />

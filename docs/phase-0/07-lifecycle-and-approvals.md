@@ -15,7 +15,7 @@
   | `merge` | Worker job: squash-merges the run's pull request after the named approval step, and only if the pull request still ends at the commit that approval covers (#123) |
   | `command` | An allow-listed script in the worker, such as `pnpm test` |
   | `wait` | Timer or external event, such as a CI result |
-  | `parallel` | Fan-out/fan-in over child steps |
+  | `parallel` | Fan-out/fan-in over `agent_task` branches. The step owns the join: it continues when every branch has succeeded (#127). See [parallel steps](#parallel-steps) |
   | `sub_workflow` | Runs another workflow as a step |
 
 - **Run state**: `pending → running → (waiting_approval | waiting_external) → running → succeeded | failed | cancelled`, with `paused` (usage limit, budget, operator) reachable from any non-terminal state.
@@ -26,6 +26,16 @@
   - leases: heartbeat TTL
   - approvals: optional reminder, then escalation to "stale"; never auto-approve
 - **Cancellation:** cooperative. The engine marks the run cancelling, the worker aborts the SDK session, cleans up the worktree (keeping the branch) and acknowledges.
+
+### Parallel steps
+
+A `parallel` step lists `branches` (two or more `agent_task` steps) and `next`. Each branch ends with `to: $join`; only the parallel step decides what follows.
+
+- The run stays on the parallel step (`current_step_key`) while its branches run. The parallel step has its own step run, with no job, and reports the outcome `joined` to `next`.
+- Branches share the run's worktree, so the API never leases two steps of a run at once. It queues the first branch, and queues the next when the previous one succeeds. A branch that has not started has no step run yet.
+- A branch retries under its own retry policy; a lease expiry or deadline in one branch retries that branch only. A branch that fails with no retries left fails the parallel step and the run, and cancels any other active branch.
+- Cancelling the run cancels every branch. A branch a worker holds stops cooperatively first, as for any step.
+- An approval can `bind` a branch like any `agent_task`.
 
 ### Workflow lifecycle
 
