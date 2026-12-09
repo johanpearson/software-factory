@@ -37,6 +37,21 @@ latest successful attempt committed. List the steps in the order they ran: the m
 the newest bound commit, which on a run branch contains the earlier ones. Artefacts in different
 repositories or on different branches have no single commit to merge, so that gate cannot be merged.
 
+## Parallel steps
+
+A `parallel` step has `branches: [a, b, …]` (two or more `agent_task` steps) and `next`. Every branch must end with `next: [{ to: $join }]`, may not be the start step, and may not be entered from anywhere else. The parallel step continues to its `next` once every branch has succeeded, and fails the run if one fails after its retries. Branches share the run's worktree, so they run one at a time, in the order listed: use this when the branches do not depend on each other, not for speed. An approval can `bind` the branches like any other step.
+
+```yaml
+fan:
+  type: parallel
+  branches: [prd, personas]
+  next: [{ to: review }]
+prd:
+  type: agent_task
+  # ...
+  next: [{ to: $join }]
+```
+
 ## Merge steps
 
 A `merge` step names the `approval` step whose binding it merges, and that step must declare `bind`. The worker squash-merges the run's pull request only if it ends at the commit the approval covers (see [the incubator doc](../../docs/operations/incubator-repo.md#merging-an-approved-run)). It reports one outcome, `merged`.

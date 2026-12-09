@@ -10,10 +10,10 @@ export interface FetchedJob {
 	stepKey: string;
 }
 
-function isWaitingFor(run: RunState, stepRunId: string): boolean {
-	return (
-		run.status === "running" && run.current?.id === stepRunId && run.current.status === "queued"
-	);
+/** The step run, if it is the run's current step or one of its branches and still queued. */
+function queuedStep(run: RunState, stepRunId: string) {
+	if (run.status !== "running") return undefined;
+	return [run.current, ...run.branches].find((s) => s?.id === stepRunId && s.status === "queued");
 }
 
 /**
@@ -25,8 +25,8 @@ export async function nextLiveJob(ctx: EngineContext, tx: Tx): Promise<FetchedJo
 	if (!job) return null;
 	const { stepRunId, runId } = job.data;
 	const { run } = await lockRun(ctx, tx.db, runId);
-	const { current } = run;
-	if (!current || !isWaitingFor(run, stepRunId)) {
+	const current = queuedStep(run, stepRunId);
+	if (!current) {
 		await ctx.boss.complete(AGENT_TASK_QUEUE, job.id, null, tx.queue);
 		return null;
 	}

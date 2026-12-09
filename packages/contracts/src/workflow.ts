@@ -1,6 +1,7 @@
 // Workflow definitions are data, not code (ADR 0009). The engine validates a definition with
 // these schemas when it is registered, so a broken graph never reaches a run.
 import { z } from "zod";
+import { parallelIssues } from "./parallel-issues.ts";
 import { isStepVariable, placeholdersIn } from "./step-variables.ts";
 
 export const STEP_KEY_PATTERN = /^[a-z][a-z0-9_]*$/;
@@ -11,7 +12,9 @@ export const StepKey = z.string().regex(STEP_KEY_PATTERN, "lower_snake_case step
  * operator saying no; `$fail` is for something that went wrong.
  */
 export const terminalTargets = ["$succeed", "$fail", "$reject"] as const;
-export const TransitionTarget = z.union([StepKey, z.enum(terminalTargets)]);
+/** Ends a branch of a `parallel` step; the parallel step then decides what happens next. */
+export const JOIN_TARGET = "$join";
+export const TransitionTarget = z.union([StepKey, z.enum(terminalTargets), z.literal(JOIN_TARGET)]);
 
 export const Outcome = z.string().regex(STEP_KEY_PATTERN, "lower_snake_case outcome");
 
@@ -130,7 +133,27 @@ export function bindTargets(step: { bind?: string | string[] | undefined }): str
 	return typeof step.bind === "string" ? [step.bind] : step.bind;
 }
 
-export const Step = z.discriminatedUnion("type", [AgentTaskStep, ApprovalStep, MergeStep]);
+/**
+ * Runs several `agent_task` steps as one unit and continues when every branch has succeeded. The
+ * step owns the join, so one place knows which branches are done. Branches share the run's
+ * worktree, so the API leases them one at a time, in the order listed.
+ */
+export const ParallelStep = z.strictObject({
+	type: z.literal("parallel"),
+	branches: z.array(StepKey).min(2),
+	next: z.array(Transition).min(1),
+});
+
+export type ParallelStep = z.infer<typeof ParallelStep>;
+
+export const parallelOutcomes = ["joined"] as const;
+
+export const Step = z.discriminatedUnion("type", [
+	AgentTaskStep,
+	ApprovalStep,
+	MergeStep,
+	ParallelStep,
+]);
 export type Step = z.infer<typeof Step>;
 export type StepType = Step["type"];
 
@@ -140,6 +163,8 @@ export function stepOutcomes(step: Step): readonly string[] {
 			return approvalOutcomes;
 		case "merge":
 			return mergeOutcomes;
+		case "parallel":
+			return parallelOutcomes;
 		case "agent_task":
 			return step.outcomes;
 	}
@@ -148,18 +173,24 @@ export function stepOutcomes(step: Step): readonly string[] {
 type Path = (string | number)[];
 
 /** One thing wrong with a definition, and where. */
-interface Issue {
+export interface Issue {
 	path: Path;
 	message: string;
 }
 
 /** What each check may look at: the definition's steps, by key. */
-type Steps = Record<string, Step>;
+export type Steps = Record<string, Step>;
 
 const hasStep = (steps: Steps, key: string): boolean => Object.hasOwn(steps, key);
 
 const isTerminal = (target: string): boolean =>
-	(terminalTargets as readonly string[]).includes(target);
+	(terminalTargets as readonly string[]).includes(target) || target === JOIN_TARGET;
+
+/** Where a run can go from a step: its transitions, and for a parallel step its branches. */
+function successorsOf(step: Step | undefined): string[] {
+	const branches = step?.type === "parallel" ? step.branches : [];
+	return [...branches, ...(step?.next ?? []).map((t) => t.to)];
+}
 
 /** Steps a run can reach from `start`, following every transition. */
 function reachableFrom(start: string, steps: Steps): Set<string> {
@@ -168,7 +199,7 @@ function reachableFrom(start: string, steps: Steps): Set<string> {
 	for (let key = queue.pop(); key !== undefined; key = queue.pop()) {
 		if (reachable.has(key)) continue;
 		reachable.add(key);
-		for (const t of steps[key]?.next ?? []) if (hasStep(steps, t.to)) queue.push(t.to);
+		for (const to of successorsOf(steps[key])) if (hasStep(steps, to)) queue.push(to);
 	}
 	return reachable;
 }
@@ -281,6 +312,7 @@ function definitionIssues(def: { start: string; steps: Steps }): Issue[] {
 	return [
 		...startIssues(def),
 		...Object.keys(def.steps).flatMap((key) => stepIssues(key, { steps: def.steps, reachable })),
+		...parallelIssues(def),
 	];
 }
 

@@ -21,6 +21,8 @@ async function withdrawStep(
 	current: CurrentStep,
 ): Promise<void> {
 	const step = def.steps[current.stepKey] as Step;
+	// A parallel step never had a job of its own.
+	if (step.type === "parallel") return;
 	if (step.type !== "approval") {
 		await ctx.boss.cancel(AGENT_TASK_QUEUE, current.id, tx.queue);
 		return;

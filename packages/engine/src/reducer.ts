@@ -1,89 +1,41 @@
 // The engine's decision logic, kept pure so every transition can be unit tested without a
 // database. The executor (engine.ts) loads state, calls `decide`, and applies the result in one
 // transaction.
-import { stepOutcomes, type WorkflowDefinition } from "@factory/contracts";
-import type { runStatuses, stepStatuses } from "@factory/db";
+import {
+	type ParallelStep,
+	type Step,
+	stepOutcomes,
+	type WorkflowDefinition,
+} from "@factory/contracts";
+import { decideCancelOnParallel, decideForBranch } from "./branch-reducer.ts";
+import { decisions } from "./decisions.ts";
+import {
+	type Closing,
+	type CurrentStep,
+	type Decision,
+	type EngineEvent,
+	InvalidEventError,
+	type RunState,
+	type RunStatus,
+} from "./reducer-types.ts";
 
-export type RunStatus = (typeof runStatuses)[number];
-export type StepStatus = (typeof stepStatuses)[number];
+export * from "./reducer-types.ts";
 
-export interface CurrentStep {
-	id: string;
-	stepKey: string;
-	attempt: number;
-	status: StepStatus;
-	/** Failed attempts of this step since the run last entered it, not counting this one. */
-	priorFailures: number;
-}
-
-export interface RunState {
-	status: RunStatus;
-	current: CurrentStep | null;
-}
-
-export type EngineEvent =
-	| { type: "start" }
-	| { type: "step_completed"; stepRunId: string; outcome: string; output?: unknown }
-	| { type: "step_failed"; stepRunId: string; error: string; retryable: boolean }
-	// A usage limit stopped the attempt. Not a failure: the step runs again after the delay.
-	| { type: "step_paused"; stepRunId: string; reason: string; delaySeconds: number }
-	| { type: "deadline_reached"; stepRunId: string }
-	| { type: "cancel_requested"; reason: string }
-	| { type: "cancel_acknowledged"; stepRunId: string };
-
-export type Next =
-	| { kind: "enter"; stepKey: string; delaySeconds: number; retry: boolean }
-	| { kind: "end"; status: "succeeded" | "failed" | "rejected" | "cancelled"; error?: string }
-	| { kind: "cancelling" };
-
-export type Decision =
-	| { kind: "ignore"; reason: string }
-	| {
-			kind: "apply";
-			closeStep?: {
-				status: "succeeded" | "failed" | "cancelled" | "paused";
-				output?: unknown;
-				error?: string;
-			};
-			next: Next;
-	  };
-
-/** The event is well-formed but not allowed, such as an outcome the step cannot report. */
-export class InvalidEventError extends Error {
-	override name = "InvalidEventError";
-}
+const { activeStep, apply, endingTransition, endRun, enter, ignore } = decisions;
 
 const terminalRun: readonly RunStatus[] = ["succeeded", "failed", "rejected", "cancelled"];
 
 /** A run in a terminal status never changes again. The `archived_at` check in the DB repeats this list. */
 export const isTerminalRun = (status: string): boolean =>
 	(terminalRun as readonly string[]).includes(status);
-const activeStep: readonly StepStatus[] = ["pending", "queued", "running", "waiting_approval"];
-
-const ignore = (reason: string): Decision => ({ kind: "ignore", reason });
-
-type Closing = NonNullable<Extract<Decision, { kind: "apply" }>["closeStep"]>;
-type WorkerStep = Extract<WorkflowDefinition["steps"][string], { type: "agent_task" | "merge" }>;
+type WorkerStep = Extract<Step, { type: "agent_task" | "merge" }>;
 
 /** The live step run an event targets, with its definition. */
 interface StepContext {
 	run: RunState;
 	current: CurrentStep;
-	step: WorkflowDefinition["steps"][string];
+	step: Exclude<Step, ParallelStep>;
 }
-
-const apply = (next: Next, closeStep?: Closing): Decision =>
-	closeStep ? { kind: "apply", closeStep, next } : { kind: "apply", next };
-
-const endRun = (status: "succeeded" | "failed" | "rejected" | "cancelled", error?: string): Next =>
-	error === undefined ? { kind: "end", status } : { kind: "end", status, error };
-
-const enter = (stepKey: string, delaySeconds = 0, retry = false): Next => ({
-	kind: "enter",
-	stepKey,
-	delaySeconds,
-	retry,
-});
 
 /** A step that was cancelling when its attempt ended closes as cancelled, whatever the attempt reported. */
 const cancelledInstead = (error?: string): Decision =>
@@ -93,14 +45,25 @@ const cancelledInstead = (error?: string): Decision =>
 	);
 
 const onStart = (def: WorkflowDefinition, run: RunState): Decision =>
-	run.status !== "pending" || run.current ? ignore("run already started") : apply(enter(def.start));
+	run.status !== "pending" || run.current
+		? ignore("run already started")
+		: apply(enter({ stepKey: def.start }));
+
+/** The parallel step the run is on, with its branch state, or null when it is on another step. */
+function parallelVisit(def: WorkflowDefinition, run: RunState) {
+	const owner = run.current;
+	const parallel = owner && def.steps[owner.stepKey];
+	return owner && parallel?.type === "parallel" ? { run, owner, parallel } : null;
+}
 
 const onCancelRequested = (
-	_def: WorkflowDefinition,
+	def: WorkflowDefinition,
 	run: RunState,
 	event: Extract<EngineEvent, { type: "cancel_requested" }>,
 ): Decision => {
 	if (run.status === "cancelling") return ignore("cancel already requested");
+	const visit = parallelVisit(def, run);
+	if (visit) return decideCancelOnParallel(visit, event.reason);
 	const { current } = run;
 	if (!current || !activeStep.includes(current.status)) {
 		return apply(endRun("cancelled", event.reason));
@@ -109,15 +72,6 @@ const onCancelRequested = (
 	if (current.status === "running") return apply({ kind: "cancelling" });
 	return apply(endRun("cancelled", event.reason), { status: "cancelled", error: event.reason });
 };
-
-/** `$`-prefixed targets end the run; the two failing ones say which step and outcome did it. */
-function endingTransition(target: string, stepKey: string, outcome: string): Next | null {
-	const because = `step "${stepKey}" ended the run with outcome "${outcome}"`;
-	if (target === "$succeed") return endRun("succeeded");
-	if (target === "$fail") return endRun("failed", because);
-	if (target === "$reject") return endRun("rejected", because);
-	return null;
-}
 
 const onStepCompleted = (
 	{ run, current, step }: StepContext,
@@ -131,8 +85,12 @@ const onStepCompleted = (
 	const transition = step.next.find((t) => !t.when || t.when.outcome === event.outcome);
 	// Registration rejects definitions with an unrouted outcome, so this is a bug.
 	if (!transition) throw new Error(`no transition for "${event.outcome}"`);
-	const ending = endingTransition(transition.to, current.stepKey, event.outcome);
-	return apply(ending ?? enter(transition.to), closeStep);
+	const ending = endingTransition({
+		target: transition.to,
+		stepKey: current.stepKey,
+		outcome: event.outcome,
+	});
+	return apply(ending ?? enter({ stepKey: transition.to }), closeStep);
 };
 
 const onCancelAcknowledged = ({ run }: StepContext): Decision =>
@@ -148,7 +106,7 @@ const onStepPaused = (
 	if (run.status === "cancelling") return cancelledInstead(event.reason);
 	// `retry: true` only labels the event; priorFailures ignores paused attempts, so
 	// pausing never uses up the step's retries.
-	return apply(enter(current.stepKey, event.delaySeconds, true), {
+	return apply(enter({ stepKey: current.stepKey, delaySeconds: event.delaySeconds, retry: true }), {
 		status: "paused",
 		error: event.reason,
 	});
@@ -159,7 +117,7 @@ function failOrRetry(current: CurrentStep, step: WorkerStep, error: string, retr
 	const closeStep: Closing = { status: "failed", error };
 	if (retryable && current.priorFailures < step.retry.max) {
 		const delaySeconds = step.retry.backoffSeconds * 2 ** current.priorFailures;
-		return apply(enter(current.stepKey, delaySeconds, true), closeStep);
+		return apply(enter({ stepKey: current.stepKey, delaySeconds, retry: true }), closeStep);
 	}
 	const attempts = current.priorFailures + 1;
 	const message = `step "${current.stepKey}" failed after ${attempts} attempt(s): ${error}`;
@@ -193,6 +151,8 @@ function liveStepContext(
 	if (!activeStep.includes(current.status)) return `step run is ${current.status}`;
 	const step = def.steps[current.stepKey];
 	if (!step) throw new Error(`step "${current.stepKey}" missing from its pinned definition`);
+	// A parallel step has no attempt of its own to report on; its branches do.
+	if (step.type === "parallel") return "parallel steps take no step events";
 	return { run, current, step };
 }
 
@@ -227,8 +187,22 @@ const handlers: Handlers = {
 	deadline_reached: forLiveStep(onDeadlineReached),
 };
 
+/** The decision for an event about a branch of the current parallel step, or null if it is not one. */
+function decideBranchEvent(def: WorkflowDefinition, run: RunState, event: EngineEvent) {
+	if (!("stepRunId" in event)) return null;
+	const visit = parallelVisit(def, run);
+	const branch = run.branches.find((b) => b.id === event.stepRunId);
+	if (!visit || !branch) return null;
+	const step = def.steps[branch.stepKey];
+	if (step?.type !== "agent_task")
+		throw new Error(`branch "${branch.stepKey}" is not an agent_task`);
+	return decideForBranch(visit, branch, step, event);
+}
+
 export function decide(def: WorkflowDefinition, run: RunState, event: EngineEvent): Decision {
 	if (isTerminalRun(run.status)) return ignore(`run is ${run.status}`);
+	const branchDecision = decideBranchEvent(def, run, event);
+	if (branchDecision) return branchDecision;
 	const handle = handlers[event.type] as (
 		def: WorkflowDefinition,
 		run: RunState,

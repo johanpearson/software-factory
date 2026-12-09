@@ -45,6 +45,8 @@ export type ArchiveRunResponse = z.infer<typeof ArchiveRunResponse>;
 export const StepRunView = z.object({
 	id: z.uuid(),
 	stepKey: z.string(),
+	// The parallel step this step runs as a branch of, so the page can show the branches together.
+	branchOf: z.string().nullable(),
 	status: z.string(),
 	attempt: z.int(),
 	error: z.string().nullable(),
