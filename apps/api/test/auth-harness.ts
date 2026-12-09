@@ -56,6 +56,7 @@ export async function startHarness(appUrl: string, engine: WorkflowEngine): Prom
 	const app = buildApp({
 		engine,
 		leasePollMs: 50,
+		incubatorRepo: "operator/incubator",
 		auth: {
 			...operatorAuth,
 			authenticate: firstOf(operatorAuth.authenticate, createWorkerAuthenticate(engine)),

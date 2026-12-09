@@ -78,6 +78,13 @@
 			"when": 1796736841752,
 			"tag": "0010_idea_archived",
 			"breakpoints": true
+		},
+		{
+			"idx": 11,
+			"version": "7",
+			"when": 1796816078001,
+			"tag": "0011_product",
+			"breakpoints": true
 		}
 	]
 }

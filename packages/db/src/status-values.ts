@@ -50,6 +50,7 @@ export const approvalStatuses = [
 ] as const;
 
 export const ideaStatuses = ["captured", "assessing", "accepted", "rejected"] as const;
+export const productStatuses = ["draft", "defining", "defined"] as const;
 export const riskLevels = ["low", "medium", "high"] as const;
 export const actorTypes = ["operator", "worker", "system"] as const;
 export const billingTypes = ["subscription", "metered"] as const;
