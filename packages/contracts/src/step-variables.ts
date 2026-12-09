@@ -1,11 +1,11 @@
 // A workflow definition is data that is written once and run for many ideas, so a step cannot
-// hold an idea's id. Steps may name it as `{ideaId}`; the worker fills it in from the run context
+// hold an idea's or product's id. Steps may name it as `{ideaId}` or `{productId}`; the worker fills it in from the run context
 // just before the job starts. Everything downstream (the prompt, the file check, the commit and
 // the pre-approved write rule) reads the expanded step, so the path has one owner.
 import type { z } from "zod";
 import type { AgentTaskStep } from "./workflow.ts";
 
-export const STEP_VARIABLES = ["ideaId"] as const;
+export const STEP_VARIABLES = ["ideaId", "productId"] as const;
 export type StepVariable = (typeof STEP_VARIABLES)[number];
 
 const PLACEHOLDER = /\{([A-Za-z][A-Za-z0-9]*)\}/g;

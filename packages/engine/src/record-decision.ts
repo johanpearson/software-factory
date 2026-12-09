@@ -4,7 +4,8 @@ import type { ApprovalRow, Decision, DecisionResult } from "./approval-types.ts"
 import { viewOf } from "./approval-view.ts";
 import { applyAssessmentOutcome } from "./assessment-outcome.ts";
 import { audit } from "./audit.ts";
-import type { EngineContext, Tx } from "./context.ts";
+import type { Db, EngineContext, Tx } from "./context.ts";
+import { applyProductOutcome } from "./product-outcome.ts";
 import { event } from "./run-event.ts";
 import { applyStepEvent } from "./step-events.ts";
 
@@ -34,7 +35,21 @@ function overriddenVerdict(decision: Decision): string | null {
 	return verdict === "pursue" ? null : (verdict ?? null);
 }
 
-/** Writes the decision, copies an assessment's outcome to its idea, and resumes the step. */
+interface DecidedRun {
+	runId: string;
+	approvalId: string;
+	now: Date;
+}
+
+/** Copies the decision to what the run is about: an idea being assessed, or a product being defined. */
+async function applyOutcomes(db: Db, run: DecidedRun, decision: Decision): Promise<void> {
+	const { assessment, actor, input } = decision;
+	const outcome = { ...run, decision: input.decision };
+	await applyProductOutcome(db, outcome, actor);
+	if (assessment) await applyAssessmentOutcome(db, { ...outcome, assessment }, actor);
+}
+
+/** Writes the decision, copies its outcome to the idea or product, and resumes the step. */
 export async function recordDecision(
 	ctx: EngineContext,
 	tx: Tx,
@@ -74,11 +89,7 @@ export async function recordDecision(
 			type: "approval.decided",
 			payload: { approvalId, decision: input.decision },
 		});
-		if (decision.assessment) {
-			const { assessment } = decision;
-			const outcome = { runId: row.runId, approvalId, decision: input.decision, assessment, now };
-			await applyAssessmentOutcome(db, outcome, actor);
-		}
+		await applyOutcomes(db, { runId: row.runId, approvalId, now }, decision);
 	}
 	if (row.stepRunId) await resumeStep(ctx, tx, row.stepRunId, decision);
 	return { result: "decided", approval: await viewOf(tx, approvalId) };

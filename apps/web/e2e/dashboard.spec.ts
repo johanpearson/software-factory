@@ -114,9 +114,16 @@ test("operator promotes an accepted idea and opens the new product (#125)", asyn
 	await expect(page.getByRole("link", { name: "Accepted e2e idea" })).toBeVisible();
 	await expect(page.getByText("e2e/incubator")).toBeVisible();
 
+	// Defining starts the Stage 2 run, which the page then links to.
+	await page.getByRole("button", { name: "Define product" }).click();
+	await expect(page.getByText("Status: defining")).toBeVisible();
+	await page.getByRole("link", { name: "Open the definition run" }).click();
+	await expect(page.getByRole("heading", { name: "product.define v1" })).toBeVisible();
+	await page.goBack();
+
 	// The detail page also has an "All products" link, so "Products" would match twice.
 	await page.goto("/#/products");
-	await expectRow(/E2E product\s+draft/);
+	await expectRow(/E2E product\s+defining/);
 });
 
 test("operator signs in, finds the run, approves it with a reason", async () => {

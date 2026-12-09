@@ -136,3 +136,35 @@ describe("merge steps", () => {
 		expect(def.steps.merge).toMatchObject({ retry: { max: 1 }, deadlineSeconds: 900 });
 	});
 });
+
+describe("approvals that bind several steps", () => {
+	const base = draftReviewDefinition("test.multibind");
+	const twoWriters = (bind: string[]) => ({
+		...base,
+		steps: {
+			...base.steps,
+			draft: {
+				...base.steps.draft,
+				produces: [{ type: "doc", path: "a.md" }],
+				next: [{ to: "second" }],
+			},
+			second: {
+				...base.steps.draft,
+				produces: [{ type: "doc", path: "b.md" }],
+				next: [{ to: "review" }],
+			},
+			review: { ...base.steps.review, bind },
+		},
+	});
+
+	it("accepts a list of steps that declare what they produce", () => {
+		expect(issues(twoWriters(["draft", "second"]))).toEqual([]);
+	});
+
+	it("names the one step in the list that cannot be bound", () => {
+		expect(issues(twoWriters(["draft", "review"])).join()).toContain(
+			'"review" must be an agent_task step that declares produces',
+		);
+		expect(issues(twoWriters(["draft", "nope"])).join()).toContain('"nope" must be');
+	});
+});

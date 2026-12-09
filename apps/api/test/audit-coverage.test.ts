@@ -180,6 +180,16 @@ const CASES: Record<string, (headers: Headers) => Promise<Call>> = {
 		await owner.query("update idea set status = 'accepted' where id = $1", [ideaId]);
 		return operatorCall(`/ideas/${ideaId}/promote`, { name: "Audit product" });
 	},
+	"POST /products/:id/define": async (headers) => {
+		await registerShippedWorkflows(engine, OPERATOR);
+		const ideaId = await createIdea(headers);
+		await owner.query("update idea set status = 'accepted' where id = $1", [ideaId]);
+		const product = await engine.products.promote(
+			{ ideaId, input: { name: "Audit product" }, repo: "operator/incubator" },
+			OPERATOR,
+		);
+		return operatorCall(`/products/${product.id}/define`);
+	},
 	"POST /approvals/:id/decision": async (headers) => {
 		const created = await h.app.inject({
 			method: "POST",

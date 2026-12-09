@@ -1,10 +1,11 @@
-import { ProductView } from "@factory/contracts";
+import { DefineProductResponse, ProductView } from "@factory/contracts";
 import { type Actor, WorkflowEngine } from "@factory/engine";
 import type { FastifyInstance } from "fastify";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { buildApp } from "../src/app.ts";
 import type { AuthModule } from "../src/auth/index.ts";
+import { registerShippedWorkflows } from "./shipped-workflows.ts";
 
 const operator: Actor = { type: "operator", id: "operator" };
 const worker: Actor = { type: "worker", id: "11111111-1111-4111-8111-111111111111" };
@@ -27,6 +28,7 @@ beforeAll(async () => {
 	await engine.start();
 	owner = new pg.Client({ connectionString: inject("ownerUrl") });
 	await owner.connect();
+	await registerShippedWorkflows(engine, operator);
 	app = buildApp({ engine, auth, incubatorRepo: "operator/incubator" });
 	appWithoutRepo = buildApp({ engine, auth });
 });
@@ -101,5 +103,32 @@ describe("products API", () => {
 			headers: asOperator,
 		});
 		expect(unknown.statusCode).toBe(404);
+	});
+});
+
+const define = (productId: string, headers: Record<string, string> = asOperator) =>
+	app.inject({ method: "POST", url: `/products/${productId}/define`, headers });
+
+describe("defining a product", () => {
+	it("starts the run, links it on the product, and refuses a second start with 409", async () => {
+		const promoted = ProductView.parse((await promote(await acceptedIdea())).json());
+		const res = await define(promoted.id);
+		expect(res.statusCode, res.body).toBe(201);
+		const { runId } = DefineProductResponse.parse(res.json());
+
+		const one = await app.inject({
+			method: "GET",
+			url: `/products/${promoted.id}`,
+			headers: asOperator,
+		});
+		expect(ProductView.parse(one.json())).toMatchObject({ status: "defining", defineRunId: runId });
+		expect((await define(promoted.id)).statusCode).toBe(409);
+	});
+
+	it("answers 401, 403 and 404 where they apply", async () => {
+		const promoted = ProductView.parse((await promote(await acceptedIdea())).json());
+		expect((await define(promoted.id, {})).statusCode).toBe(401);
+		expect((await define(promoted.id, asWorker)).statusCode).toBe(403);
+		expect((await define("00000000-0000-4000-8000-000000000000")).statusCode).toBe(404);
 	});
 });

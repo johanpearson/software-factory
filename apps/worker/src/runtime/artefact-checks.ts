@@ -2,13 +2,17 @@
 // is fine is not evidence, and a defect found here costs one retry instead of surfacing at the
 // approval, or later when the engine reads the verdict from the file (#81).
 import { readFileSync } from "node:fs";
-import { parseAssessmentFrontMatter } from "@factory/contracts";
+import { parseAssessmentFrontMatter, parseStory } from "@factory/contracts";
 import type { FoundArtefact } from "./produces.ts";
 
 const CHECKS: Readonly<Record<string, (text: string) => string | undefined>> = {
 	opportunity_assessment: (text) => {
 		const parsed = parseAssessmentFrontMatter(text);
 		return parsed.ok ? undefined : `front matter: ${parsed.error}`;
+	},
+	product_story: (text) => {
+		const parsed = parseStory(text);
+		return parsed.ok ? undefined : parsed.error;
 	},
 };
 

@@ -24,3 +24,18 @@ describe("document profiles pre-approve only the paths the step declares (#90)",
 		expect(rules.filter((r) => r.startsWith("Edit("))).toEqual([]);
 	});
 });
+
+describe("the product docs path (#126)", () => {
+	const docs = "products/6f1b7c0e-1111-4222-8333-444455556666/docs/product";
+	const declaredPaths = [`${docs}/prd.md`, `${docs}/stories/*.md`];
+
+	it("author may write exactly the product docs the step declares, and nothing else", () => {
+		const rules = TOOL_PROFILES.author
+			.allow({ ...ctx, declaredPaths })
+			.filter((r) => r.startsWith("Edit("));
+		expect(rules).toEqual([
+			`Edit(//home/op/ws/run-1/${docs}/prd.md)`,
+			`Edit(//home/op/ws/run-1/${docs}/stories/*.md)`,
+		]);
+	});
+});

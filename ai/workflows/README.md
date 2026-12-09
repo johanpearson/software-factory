@@ -25,10 +25,17 @@ old versions stay.
 
 ## Step variables
 
-An `agent_task` step may use `{ideaId}` in `instructions` and in `produces[].path`. The worker
+An `agent_task` step may use `{ideaId}` and `{productId}` in `instructions` and in `produces[].path`. The worker
 fills it in from the run context just before the job starts, and refuses the job if the context
 has no valid id. Any other `{name}` in those fields is rejected when the definition loads, so do
 not put literal braces in instructions.
+
+## Approvals over several steps
+
+`bind` on an approval step is one step key or a list of them. The gate binds what each named step's
+latest successful attempt committed. List the steps in the order they ran: the merge step merges
+the newest bound commit, which on a run branch contains the earlier ones. Artefacts in different
+repositories or on different branches have no single commit to merge, so that gate cannot be merged.
 
 ## Merge steps
 
@@ -55,3 +62,33 @@ bound to, checks its hash, and copies `verdict` and `score` to the idea in the s
 Approve sets the idea to `accepted`, reject to `rejected`; asking for changes leaves it
 `assessing`. An assessment whose front matter does not parse cannot be approved, only rejected or
 sent back.
+
+## product.define
+
+Stage 2 for a promoted product, started by **Define product** on the product page. Two
+`product_manager` steps write documents under `products/<product id>/docs/product/`, then the
+operator decides at the Product scope gate, which binds every document from both steps:
+
+| Step | Writes | Artefact type |
+|---|---|---|
+| `prd` | `prd.md` | `product_prd` |
+| `scope` | `mvp.md` | `product_scope` |
+| `scope` | `stories/*.md` | `product_story` |
+
+The run context carries `productId`, `ideaId`, the product's `name` and the idea's `title`,
+`description` and `tags`. The `author` tool profile can write only the paths a step declares, so
+the agents cannot write anywhere else.
+
+Each story starts with this front matter and has an `## Acceptance criteria` section with at least
+one list item. The worker refuses to commit a story that does not:
+
+```
+---
+id: US-001
+title: Capture an idea from the command line
+---
+```
+
+The decision sets the product's status: approve makes it `defined`, reject sets it back to
+`draft`, and asking for changes returns to `prd` with the reason and leaves it `defining`. A run
+that fails or is cancelled while the product is `defining` does not change it yet.

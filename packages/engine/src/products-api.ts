@@ -1,6 +1,7 @@
 // The engine's product commands and queries.
 import type { ProductView } from "@factory/contracts";
 import type { Actor, EngineContext } from "./context.ts";
+import { startProductDefinition } from "./define-product.ts";
 import { NotFoundError } from "./errors.ts";
 import { loadProduct, loadProducts } from "./products.ts";
 import { type Promotion, promoteIdea } from "./promote-idea.ts";
@@ -15,6 +16,10 @@ export class ProductsApi {
 
 	promote(promotion: Promotion, actor: Actor): Promise<ProductView> {
 		return transaction(this.#ctx, (tx) => promoteIdea(tx, promotion, actor));
+	}
+
+	define(productId: string, actor: Actor): Promise<{ runId: string }> {
+		return transaction(this.#ctx, (tx) => startProductDefinition(this.#ctx, tx, productId, actor));
 	}
 
 	list(limit = 50): Promise<ProductView[]> {

@@ -1,12 +1,13 @@
 import { ProductView } from "@factory/contracts";
 import { apiGet } from "../api.ts";
 import { useResource } from "../resource.ts";
+import { DefineProduct } from "./DefineProduct.tsx";
 import { Loadable } from "./Loadable.tsx";
 import { ProductOrigin } from "./ProductOrigin.tsx";
 import { Time } from "./Time.tsx";
 
 export function ProductDetail({ id }: { id: string }) {
-	const { state } = useResource(() => apiGet(`/products/${id}`, ProductView));
+	const { state, reload } = useResource(() => apiGet(`/products/${id}`, ProductView));
 	return (
 		<section>
 			<p>
@@ -19,6 +20,14 @@ export function ProductDetail({ id }: { id: string }) {
 						<p>
 							Status: {product.status} · created <Time iso={product.createdAt} />
 						</p>
+						{product.status === "draft" && (
+							<DefineProduct productId={product.id} onStarted={reload} />
+						)}
+						{product.defineRunId && (
+							<p>
+								<a href={`#/runs/${product.defineRunId}`}>Open the definition run</a>
+							</p>
+						)}
 						<ProductOrigin ideaId={product.ideaId} />
 						<h3>Documents</h3>
 						<p>
