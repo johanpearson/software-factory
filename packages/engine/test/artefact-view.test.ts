@@ -3,6 +3,7 @@ import type { ArtefactRef } from "@factory/contracts";
 import { describe, expect, it } from "vitest";
 import { ArtefactVerificationError } from "../src/index.ts";
 import { type Letter, lookups, ref, setFile, useBindingWorld } from "./binding-fixture.ts";
+import { uniqueKey } from "./draft-review.ts";
 import { operator } from "./helpers.ts";
 
 const w = useBindingWorld();
@@ -40,6 +41,60 @@ describe("what the approval view shows the operator (#53)", () => {
 	])("ignores %s as a pull request URL", async (url) => {
 		const runId = await finishWithOutput({ result: "Done.", pullRequestUrl: url });
 		expect((await w.approvalOf(runId)).view.pullRequestUrl).toBeNull();
+	});
+
+	// product.define binds prd, personas and scope; the scope agent writes for the decision (#196).
+	it("shows the last producer's message and pull request when a gate binds several", async () => {
+		const key = uniqueKey("producers");
+		const author = ({ path, next }: { path: string; next: string }) => ({
+			type: "agent_task",
+			role: "product_manager",
+			instructions: "Write it.",
+			produces: [{ type: "assessment", path }],
+			next: [{ to: next }],
+		});
+		await w.engine.runs.registerDefinition(
+			{
+				key,
+				version: 1,
+				start: "prd",
+				steps: {
+					prd: author({ path: "ideas/*/prd.md", next: "scope" }),
+					scope: author({ path: "ideas/*/scope.md", next: "review" }),
+					review: {
+						type: "approval",
+						kind: "stage_gate",
+						risk: "medium",
+						requestedAction: "Approve the scope",
+						reason: "Stage gate",
+						bind: ["prd", "scope"],
+						next: [
+							{ when: { outcome: "approved" }, to: "$succeed" },
+							{ when: { outcome: "changes_requested" }, to: "prd" },
+							{ when: { outcome: "rejected" }, to: "$reject" },
+						],
+					},
+				},
+			},
+			operator,
+		);
+		const { runId } = await w.engine.runs.start({ definitionKey: key }, operator);
+		type Report = { path: string; result: string; pullRequestUrl: string };
+		const produce = async ({ path, ...output }: Report) =>
+			w.finish(await w.leaseFor(runId), [ref({ path, c: "f" })], { output });
+		await produce({ path: "ideas/m/prd.md", result: "PRD written.", pullRequestUrl: `${PR_URL}0` });
+		await produce({
+			path: "ideas/m/scope.md",
+			result: "Cut it to three stories.",
+			pullRequestUrl: PR_URL,
+		});
+
+		const { view } = await w.approvalOf(runId);
+		expect(view.artefacts).toHaveLength(2);
+		expect(view).toMatchObject({
+			agentMessage: "Cut it to three stories.",
+			pullRequestUrl: PR_URL,
+		});
 	});
 
 	it("has no agent message when nothing is bound", async () => {
