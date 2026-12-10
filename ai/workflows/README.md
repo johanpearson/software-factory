@@ -76,7 +76,8 @@ When the operator decides the gate, the engine reads the document at the commit 
 bound to, checks its hash, and copies `verdict` and `score` to the idea in the same transaction.
 Approve sets the idea to `accepted`, reject to `rejected`; asking for changes leaves it
 `assessing`. An assessment whose front matter does not parse cannot be approved, only rejected or
-sent back.
+sent back. If the run fails or is cancelled, the idea goes back to `captured` so it can be
+assessed again, and the engine audits this as `idea.released`.
 
 ## product.define
 
@@ -109,5 +110,5 @@ title: Capture an idea from the command line
 
 The decision sets the product's status: approve makes it `defined`, reject sets it back to
 `draft`, and asking for changes returns to `draft`, where both branches run again with the reason,
-and leaves it `defining`. A run
-that fails or is cancelled while the product is `defining` does not change it yet.
+and leaves it `defining`. If the run fails or is cancelled, the product goes back to `draft` so it
+can be defined again, and the engine audits this as `product.released`.
