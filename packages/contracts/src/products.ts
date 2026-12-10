@@ -1,5 +1,6 @@
 // Products: an accepted idea that has been promoted (issue #124).
 import { z } from "zod";
+import { BoundArtefact } from "./approvals.ts";
 
 export const ProductStatus = z.enum(["draft", "defining", "defined"]);
 export type ProductStatus = z.infer<typeof ProductStatus>;
@@ -22,6 +23,13 @@ export const ProductView = z.object({
 	updatedAt: z.iso.datetime(),
 });
 export type ProductView = z.infer<typeof ProductView>;
+
+/** A document the operator approved for the product, at the commit they approved. */
+export const ProductDocument = BoundArtefact.extend({ title: z.string().nullable() });
+export type ProductDocument = z.infer<typeof ProductDocument>;
+
+export const ProductDocumentsResponse = z.object({ documents: z.array(ProductDocument) });
+export type ProductDocumentsResponse = z.infer<typeof ProductDocumentsResponse>;
 
 export const DefineProductResponse = z.object({ runId: z.uuid() });
 export type DefineProductResponse = z.infer<typeof DefineProductResponse>;

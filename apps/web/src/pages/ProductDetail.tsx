@@ -4,6 +4,7 @@ import { useResource } from "../resource.ts";
 import { DefineProduct } from "./DefineProduct.tsx";
 import { Loadable } from "./Loadable.tsx";
 import { ProductCost } from "./ProductCost.tsx";
+import { ProductDocuments } from "./ProductDocuments.tsx";
 import { ProductOrigin } from "./ProductOrigin.tsx";
 import { Time } from "./Time.tsx";
 
@@ -30,12 +31,12 @@ export function ProductDetail({ id }: { id: string }) {
 							</p>
 						)}
 						<ProductCost productId={product.id} />
-						<ProductOrigin ideaId={product.ideaId} />
+						<ProductOrigin ideaId={product.ideaId} defineRunId={product.defineRunId} />
 						<h3>Documents</h3>
 						<p>
-							Kept in git: <code>{product.repo}</code>, under <code>{product.docsPath}</code>. None
-							written yet.
+							Kept in git: <code>{product.repo}</code>, under <code>{product.docsPath}</code>.
 						</p>
+						<ProductDocuments productId={product.id} />
 					</>
 				)}
 			</Loadable>
