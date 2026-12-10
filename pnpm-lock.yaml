@@ -15,8 +15,8 @@ importers:
         specifier: ^26.6.11
         version: 26.6.11
       code-ratchet:
-        specifier: 0.2.0
-        version: 0.2.0
+        specifier: 0.2.1
+        version: 0.2.1
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
@@ -1619,8 +1619,8 @@ packages:
     resolution: {integrity: sha512-BSeNnyus75C4//NQ9gQt1/csTXyo/8Sb+afLAkzAptFuMsod9HFokGNudZpi/oQV73hnVK+sR+5PVRMd+Dr7YQ==}
     engines: {node: '>=12'}
 
-  code-ratchet@0.2.0:
-    resolution: {integrity: sha512-nHqCSJZSH1CiiHxcr6VJaEng5fo6/Vys1KHzsPlqE7tOWh+HWc/QpLR5qOvzKAq66BfIbuwuCJzmF1PaV05VTA==}
+  code-ratchet@0.2.1:
+    resolution: {integrity: sha512-dzTXPdVcNNFWHBBFiWxISJbHtXm+3wfjELY32oZBaGgUYLr5fkTnI8THCn4fu2bEwdK6KBVdxhNg89MohjxkIQ==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -4136,7 +4136,7 @@ snapshots:
       strip-ansi: 6.0.1
       wrap-ansi: 7.0.0
 
-  code-ratchet@0.2.0:
+  code-ratchet@0.2.1:
     dependencies:
       oxc-parser: 0.162.0
       zod: 4.6.7
