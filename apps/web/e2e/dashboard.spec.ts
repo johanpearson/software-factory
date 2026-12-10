@@ -122,7 +122,7 @@ test("operator edits a captured idea, archives it and finds it with the archived
 
 test("operator promotes an accepted idea and opens the new product (#125)", async () => {
 	await goTo("Products");
-	await expect(page.getByText("No products yet.")).toBeVisible();
+	await expectRow(/Defined e2e product\s+defined/);
 
 	await goTo("Ideas");
 	await page.getByRole("link", { name: "Accepted e2e idea" }).click();
@@ -146,6 +146,18 @@ test("operator promotes an accepted idea and opens the new product (#125)", asyn
 	// The detail page also has an "All products" link, so "Products" would match twice.
 	await page.goto("/#/products");
 	await expectRow(/E2E product\s+defining/);
+});
+
+test("a defined product lists its approved documents and both runs (#197)", async () => {
+	await goTo("Products");
+	await page.getByRole("link", { name: "Defined e2e product" }).click();
+	await expect(page.getByRole("link", { name: "Product definition" })).toBeVisible();
+
+	const documents = page.getByRole("list", { name: "Documents" });
+	await expect(documents).toContainText("products/e2e/prd.md (prd) aaaaaaaaaaaa");
+	await documents.getByText("products/e2e/prd.md").click();
+	await expect(documents.getByRole("heading", { name: "E2E assessment" })).toBeVisible();
+	await expect(page).toHaveTitle(/^(?!pwned)/);
 });
 
 test("the cost page labels every figure notional and groups by product, role and workflow (#129)", async () => {

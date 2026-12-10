@@ -3,8 +3,14 @@ import { apiGet } from "../api.ts";
 import { useResource } from "../resource.ts";
 import { Loadable } from "./Loadable.tsx";
 
-/** The idea the product came from, with the assessment that accepted it. */
-export function ProductOrigin({ ideaId }: { ideaId: string }) {
+/** The idea the product came from, and the runs that assessed and defined it. */
+export function ProductOrigin({
+	ideaId,
+	defineRunId,
+}: {
+	ideaId: string;
+	defineRunId: string | null;
+}) {
 	const { state } = useResource(() => apiGet(`/ideas/${ideaId}`, IdeaView), 0);
 	return (
 		<Loadable state={state}>
@@ -16,11 +22,18 @@ export function ProductOrigin({ ideaId }: { ideaId: string }) {
 						Score: {idea.score ?? "–"}
 					</p>
 					<h3>Runs</h3>
-					{idea.assessmentRunId ? (
+					{idea.assessmentRunId || defineRunId ? (
 						<ul>
-							<li>
-								<a href={`#/runs/${idea.assessmentRunId}`}>Opportunity assessment</a>
-							</li>
+							{idea.assessmentRunId && (
+								<li>
+									<a href={`#/runs/${idea.assessmentRunId}`}>Opportunity assessment</a>
+								</li>
+							)}
+							{defineRunId && (
+								<li>
+									<a href={`#/runs/${defineRunId}`}>Product definition</a>
+								</li>
+							)}
 						</ul>
 					) : (
 						<p>No runs yet.</p>

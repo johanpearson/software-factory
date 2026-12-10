@@ -1,8 +1,9 @@
 // The engine's product commands and queries.
-import type { ProductView, UsageTotals } from "@factory/contracts";
-import type { Actor, EngineContext } from "./context.ts";
+import type { ProductDocument, ProductView, UsageTotals } from "@factory/contracts";
+import type { Actor, Db, EngineContext } from "./context.ts";
 import { startProductDefinition } from "./define-product.ts";
 import { NotFoundError } from "./errors.ts";
+import { loadProductDocuments } from "./product-documents.ts";
 import { loadProductUsage } from "./product-usage.ts";
 import { loadProduct, loadProducts } from "./products.ts";
 import { type Promotion, promoteIdea } from "./promote-idea.ts";
@@ -33,12 +34,25 @@ export class ProductsApi {
 		return found;
 	}
 
-	/** Notional usage of the product's runs, its idea's assessments included. */
-	async usage(productId: string): Promise<UsageTotals> {
+	/** Reads something about one product, or throws NotFoundError when it does not exist. */
+	#ofProduct<T>(query: {
+		productId: string;
+		load: (db: Db, product: ProductView) => Promise<T>;
+	}): Promise<T> {
 		return read(this.#ctx, async (db) => {
-			const found = await loadProduct(db, productId);
-			if (!found) throw new NotFoundError(`no product ${productId}`);
-			return loadProductUsage(db, found);
+			const found = await loadProduct(db, query.productId);
+			if (!found) throw new NotFoundError(`no product ${query.productId}`);
+			return query.load(db, found);
 		});
+	}
+
+	/** The documents approved at the product's definition gates, latest approved commit per path. */
+	documents(query: { productId: string }): Promise<ProductDocument[]> {
+		return this.#ofProduct({ ...query, load: loadProductDocuments });
+	}
+
+	/** Notional usage of the product's runs, its idea's assessments included. */
+	usage(productId: string): Promise<UsageTotals> {
+		return this.#ofProduct({ productId, load: loadProductUsage });
 	}
 }

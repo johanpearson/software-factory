@@ -2,7 +2,7 @@
 // the real engine and the real operator login, then seeds one run waiting at an approval.
 // The credentials below are public fixtures that protect nothing: the database dies with the process.
 import { fileURLToPath } from "node:url";
-import { APP_ROLE, createDb, enableAppRoleLogin, idea, runMigrations } from "@factory/db";
+import { APP_ROLE, createDb, enableAppRoleLogin, idea, product, runMigrations } from "@factory/db";
 import { WorkflowEngine } from "@factory/engine";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import { eq } from "drizzle-orm";
@@ -197,6 +197,64 @@ await handle.db
 	.update(idea)
 	.set({ status: "accepted", assessmentRunId: assessRunId })
 	.where(eq(idea.id, acceptedIdeaId));
+
+// A product whose definition the operator approved, so its page lists the document (#197). The gate
+// is decided through the engine; the resolver reports the bound commit, so verification passes.
+await engine.runs.registerDefinition(
+	{
+		key: "e2e.define",
+		version: 1,
+		start: "prd",
+		steps: {
+			prd: {
+				type: "agent_task",
+				role: "product_manager",
+				instructions: "Write the PRD.",
+				produces: [{ type: "prd", path: "products/e2e/prd.md" }],
+				next: [{ to: "scope_gate" }],
+			},
+			scope_gate: {
+				type: "approval",
+				kind: "stage_gate",
+				risk: "low",
+				requestedAction: "Approve the e2e product scope",
+				reason: "Seeded for the smoke test",
+				bind: "prd",
+				next: [
+					{ when: { outcome: "approved" }, to: "$succeed" },
+					{ when: { outcome: "changes_requested" }, to: "prd" },
+					{ when: { outcome: "rejected" }, to: "$reject" },
+				],
+			},
+		},
+	},
+	operator,
+);
+const { runId: defineRunId } = await engine.runs.start({ definitionKey: "e2e.define" }, operator);
+await workAs(defineRunId, {
+	status: "completed",
+	outcome: "done",
+	output: { result: "PRD written." },
+	artefacts: [{ ...assessment, type: "prd", path: "products/e2e/prd.md" }],
+});
+const scopeGate = (await engine.approvals.list({ status: "pending" })).find(
+	(a) => a.runId === defineRunId,
+);
+if (!scopeGate) throw new Error("the e2e.define run did not reach its gate");
+await engine.approvals.decide(scopeGate.id, { decision: "approved", reason: "Seeded" }, operator);
+const { id: definedIdeaId } = await engine.ideas.create(
+	{ title: "Defined e2e idea", description: "", tags: [], source: "manual" },
+	operator,
+);
+await handle.db.update(idea).set({ status: "accepted" }).where(eq(idea.id, definedIdeaId));
+const definedProduct = await engine.products.promote(
+	{ ideaId: definedIdeaId, input: { name: "Defined e2e product" }, repo: "e2e/incubator" },
+	operator,
+);
+await handle.db
+	.update(product)
+	.set({ status: "defined", defineRunId })
+	.where(eq(product.id, definedProduct.id));
 
 const app = buildApp({
 	engine,
