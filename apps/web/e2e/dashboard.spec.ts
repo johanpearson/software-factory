@@ -58,6 +58,27 @@ async function expectAssessmentReadable(card: Locator) {
 	await expect(card.getByRole("link", { name: /Commit aaaaaaaaaaaa/ })).toBeVisible();
 }
 
+/** Where the assessment run's work landed: its pull request and the incubator (#178). */
+async function expectGitLinks() {
+	await expect(page.getByRole("link", { name: "Pull request #1", exact: true })).toHaveAttribute(
+		"href",
+		"https://github.com/e2e/incubator/pull/1",
+	);
+	await expect(page.getByRole("link", { name: "e2e/incubator", exact: true })).toHaveAttribute(
+		"href",
+		"https://github.com/e2e/incubator",
+	);
+}
+
+test("the idea page and the run page link to the pull request and the repository (#178)", async () => {
+	await goTo("Ideas");
+	await page.getByRole("link", { name: "Accepted e2e idea" }).click();
+	await expectGitLinks();
+	await goTo("Open the assessment run");
+	await expect(page.getByRole("heading", { name: "e2e.assess v1" })).toBeVisible();
+	await expectGitLinks();
+});
+
 test("operator captures an idea and starts its assessment", async () => {
 	await goTo("Ideas");
 

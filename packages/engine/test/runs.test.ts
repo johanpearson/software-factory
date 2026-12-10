@@ -73,6 +73,47 @@ describe("run read models", () => {
 		]);
 	});
 
+	it("links a step's pull request and merge commit, but only into the run's repository (#178)", async () => {
+		const { key, runId } = await startDraftReviewRun(engine, "links");
+		const repo = `me/${key}`;
+		const draft = await currentStep(owner, runId);
+		await engine.approvals.create(
+			{
+				kind: "stage_gate",
+				risk: "low",
+				requestedAction: "Approve the brief",
+				reason: "Draft is ready",
+				riskNotes: [],
+				runId,
+				artefacts: [
+					{ type: "brief", repo, path: "brief.md", commitSha: sha, contentHash: "sha256:1" },
+				],
+			},
+			operator,
+		);
+		const mergeCommitSha = "b".repeat(40);
+		await engine.runs.completeStep(
+			draft.id,
+			{
+				outcome: "done",
+				output: { pullRequestUrl: `https://github.com/${repo}/pull/5`, mergeCommitSha },
+			},
+			worker,
+		);
+
+		// Without a policy the page gets no links; with one it links into that repository only.
+		const unlinked = RunDetail.parse(await engine.runs.get(runId));
+		expect(unlinked.repositories).toEqual([]);
+		expect(unlinked.steps[0]?.pullRequest).toBeNull();
+		const detail = RunDetail.parse(await engine.runs.get(runId, { repos: [repo] }));
+		expect(detail.repositories).toEqual([{ name: repo, url: `https://github.com/${repo}` }]);
+		expect(detail.steps[0]?.pullRequest).toEqual({
+			url: `https://github.com/${repo}/pull/5`,
+			mergeCommitSha,
+			mergeCommitUrl: `https://github.com/${repo}/commit/${mergeCommitSha}`,
+		});
+	});
+
 	it("throws NotFoundError for an unknown run", async () => {
 		await expect(engine.runs.get("00000000-0000-4000-8000-000000000000")).rejects.toBeInstanceOf(
 			NotFoundError,

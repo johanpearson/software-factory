@@ -17,6 +17,7 @@ import {
 } from "@factory/db";
 import { asc, desc, eq, or, type SQL } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import { type RunLinkPolicy, runRepositories, stepPullRequest } from "./run-links.ts";
 
 type Db = NodePgDatabase<typeof schema>;
 
@@ -56,8 +57,12 @@ async function parallelOwners(db: Db, runId: string): Promise<Map<string, string
 	return row ? branchOwners(WorkflowDefinition.parse(row.definition).steps) : new Map();
 }
 
-/** Returns null when the run does not exist. */
-export async function loadRunDetail(db: Db, runId: string): Promise<RunDetail | null> {
+/** Returns null when the run does not exist. Links go only to repositories the policy allows. */
+export async function loadRunDetail(
+	db: Db,
+	runId: string,
+	links: RunLinkPolicy,
+): Promise<RunDetail | null> {
 	const [run] = await loadRuns(db, { where: eq(workflowRun.id, runId), limit: 1 });
 	if (!run) return null;
 
@@ -87,6 +92,7 @@ export async function loadRunDetail(db: Db, runId: string): Promise<RunDetail | 
 		.leftJoin(approval, eq(approval.id, approvalArtefact.approvalId))
 		.where(or(eq(artefact.runId, runId), eq(approval.runId, runId)))
 		.orderBy(artefact.repo, artefact.path, artefact.commitSha);
+	const repositories = runRepositories(artefacts, links);
 
 	return {
 		run,
@@ -98,6 +104,7 @@ export async function loadRunDetail(db: Db, runId: string): Promise<RunDetail | 
 			attempt: s.attempt,
 			error: s.error,
 			output: s.output,
+			pullRequest: stepPullRequest(s.output, repositories),
 			startedAt: iso(s.startedAt),
 			finishedAt: iso(s.finishedAt),
 		})),
@@ -110,5 +117,6 @@ export async function loadRunDetail(db: Db, runId: string): Promise<RunDetail | 
 			occurredAt: e.occurredAt.toISOString(),
 		})),
 		artefacts,
+		repositories,
 	};
 }
