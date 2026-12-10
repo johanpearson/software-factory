@@ -1,13 +1,12 @@
 import { readdirSync } from "node:fs";
 import { posix } from "node:path";
-import type { AgentRuntime, SessionOutcome } from "@factory/ai-gateway";
+import type { AgentRuntime, RoleSetup, SessionOutcome } from "@factory/ai-gateway";
 import type { AgentTaskStep, JobLease } from "@factory/contracts";
 import type { Logger } from "@factory/secrets";
 import type { WorkerApi } from "../api-client.ts";
 import { createApprovalGate } from "./approval-gate.ts";
 import type { EventSink } from "./event-sink.ts";
 import { buildPrompt } from "./prompt.ts";
-import type { RoleSetup } from "./role-files.ts";
 import type { ToolProfile } from "./tool-profiles.ts";
 
 export type ExpandedStep = ReturnType<typeof AgentTaskStep.parse>;
@@ -54,7 +53,8 @@ export async function runAgent(
 		{
 			prompt: buildPrompt(step, lease.runContext),
 			role: step.role,
-			model: setup.model,
+			// A step may override its role's model; the API checked it against ai/models.yaml.
+			model: step.model ?? setup.model,
 			rolePrompt: setup.prompt,
 			maxTurns: deps.maxTurns ?? 40,
 			workspace: {

@@ -1,3 +1,4 @@
+import type { RoleRegistry } from "@factory/ai-gateway";
 import {
 	AgentTaskStep,
 	expandStep,
@@ -15,7 +16,6 @@ import type { PullClient } from "./merge-pull.ts";
 import { missingArtefacts } from "./produces.ts";
 import type { ArtefactPublisher } from "./publish-artefacts.ts";
 import { publishStep } from "./publish-step.ts";
-import type { RoleRegistry } from "./role-files.ts";
 import { type AgentDeps, type AgentWork, type ExpandedStep, runAgent } from "./run-agent.ts";
 import { runMerge } from "./run-merge.ts";
 import { failed, toResult } from "./session-result.ts";

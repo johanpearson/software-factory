@@ -3,6 +3,12 @@
 // editing a registered version is refused: change the file's `version` instead.
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import {
+	issuesOf,
+	loadModels,
+	type ModelRegistry,
+	ROLE_RUNTIME_PROFILE,
+} from "@factory/ai-gateway";
 import { WorkflowDefinition } from "@factory/contracts";
 import { parse as parseYaml } from "yaml";
 
@@ -13,8 +19,14 @@ export class WorkflowFileError extends Error {
 	}
 }
 
-/** Reads and validates every definition under `aiDir/workflows`. Names the first bad file. */
-export function loadWorkflowFiles(aiDir: string): WorkflowDefinition[] {
+/**
+ * Reads and validates every definition under `aiDir/workflows`. Names the first bad file. A step's
+ * `model` must be in `ai/models.yaml`, which is read from the same directory unless given.
+ */
+export function loadWorkflowFiles(
+	aiDir: string,
+	models: ModelRegistry = loadModels(aiDir),
+): WorkflowDefinition[] {
 	const dir = join(aiDir, "workflows");
 	let files: string[];
 	try {
@@ -27,10 +39,16 @@ export function loadWorkflowFiles(aiDir: string): WorkflowDefinition[] {
 			problem: `cannot list the workflows (${(err as Error).message})`,
 		});
 	}
-	return files.map((file) => readDefinition({ dir, file }));
+	return files.map((file) => readDefinition({ dir, file, models }));
 }
 
-function readDefinition(source: { dir: string; file: string }): WorkflowDefinition {
+interface WorkflowSource {
+	dir: string;
+	file: string;
+	models: ModelRegistry;
+}
+
+function readDefinition(source: WorkflowSource): WorkflowDefinition {
 	const path = join(source.dir, source.file);
 	let raw: unknown;
 	try {
@@ -42,18 +60,34 @@ function readDefinition(source: { dir: string; file: string }): WorkflowDefiniti
 		});
 	}
 	const parsed = WorkflowDefinition.safeParse(raw);
-	if (!parsed.success) {
-		const problems = parsed.error.issues
-			.map((i) => `${i.path.join(".") || "(file)"}: ${i.message}`)
-			.join("; ");
-		throw new WorkflowFileError({ file: path, problem: problems });
-	}
-	// The key is how the engine looks it up; a file that disagrees with its name is a typo.
-	if (parsed.data.key !== basename(source.file, ".yaml")) {
-		throw new WorkflowFileError({
-			file: path,
-			problem: `the key "${parsed.data.key}" must match the file name`,
-		});
-	}
+	if (!parsed.success) throw new WorkflowFileError({ file: path, problem: issuesOf(parsed.error) });
+	const problems = problemsWith(parsed.data, source);
+	if (problems.length > 0)
+		throw new WorkflowFileError({ file: path, problem: problems.join("; ") });
 	return parsed.data;
+}
+
+/** What the schema cannot see: the file name and the model registry. */
+function problemsWith(definition: WorkflowDefinition, source: WorkflowSource): string[] {
+	// The key is how the engine looks it up; a file that disagrees with its name is a typo.
+	const keyProblem =
+		definition.key === basename(source.file, ".yaml")
+			? []
+			: [`the key "${definition.key}" must match the file name`];
+	return [...keyProblem, ...unknownModels(definition, source.models)];
+}
+
+/**
+ * One problem per step whose `model` override the registry does not allow. Steps run on the
+ * roles' runtime profile until #203 lets the API choose one.
+ */
+function unknownModels(definition: WorkflowDefinition, models: ModelRegistry): string[] {
+	const known = models.models(ROLE_RUNTIME_PROFILE).join(", ");
+	return Object.entries(definition.steps).flatMap(([key, step]) => {
+		if (step.type !== "agent_task" || step.model === undefined) return [];
+		if (models.allows({ runtimeProfile: ROLE_RUNTIME_PROFILE, model: step.model })) return [];
+		return [
+			`steps.${key}.model: "${step.model}" is not in ai/models.yaml for ${ROLE_RUNTIME_PROFILE} (${known})`,
+		];
+	});
 }

@@ -1,9 +1,9 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { RoleRegistry } from "@factory/ai-gateway";
 import type { JobResult, WorkerEvent } from "@factory/contracts";
 import { createLogger, Redactor } from "@factory/secrets";
 import type { WorkerApi } from "../api-client.ts";
 import { KeyedLock } from "./keyed-lock.ts";
-import { RoleRegistry } from "./role-files.ts";
 import type { RunJobDeps } from "./run-job.ts";
 import {
 	createSubscriptionRuntime,

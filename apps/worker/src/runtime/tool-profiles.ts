@@ -2,11 +2,10 @@
 // `allow` pre-approves a subset. Everything else that exists goes through `canUseTool` and,
 // later, the approvals inbox. Listing `tools` explicitly matters: with the default tool set the
 // Agent tool can wrap other tools without reaching the callback (spike 2026-12-02).
-import type { ToolGrant, WorkspaceContext } from "@factory/ai-gateway";
-import { z } from "zod";
+import { type ToolGrant, ToolProfileName, type WorkspaceContext } from "@factory/ai-gateway";
 
-export const ToolProfileName = z.enum(["research", "author", "develop", "review"]);
-export type ToolProfileName = z.infer<typeof ToolProfileName>;
+// Role files name a profile, so the names live with the role loader in the gateway package.
+export { ToolProfileName };
 
 /** Where the session works; `declaredPaths` lets document roles write exactly those files (#90). */
 export type ProfileContext = WorkspaceContext;

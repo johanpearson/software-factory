@@ -1,0 +1,7 @@
+# The models each runtime profile may use (issue #202). Roles (ai/roles/) and workflow steps
+# (ai/workflows/) may name only these; the API and the worker refuse to start otherwise.
+# Subscription only (ADR 0014): adding a profile needs a new ADR.
+profiles:
+  claude-code/subscription:
+    # Claude Code's model aliases, which follow the newest model of each class.
+    models: [haiku, sonnet, opus]

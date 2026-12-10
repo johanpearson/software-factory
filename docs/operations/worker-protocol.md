@@ -48,7 +48,9 @@ When the Pro plan's limit stops a session, finish the job with `{ status: "pause
 
 `pnpm --filter @factory/worker start` keeps two lease requests open, so it can run as many jobs as the concurrency setting allows. Jobs of the same run take turns, because they share the run's worktree; a waiting job keeps heartbeating and holds its slot. For each job it:
 
-1. Parse the leased step and look up the role's tool profile and prompt (`ai/roles/<role>.yaml`, loaded and validated at worker start). An unknown role fails the job without a retry.
+1. Parse the leased step and look up the role's tool profile, model and prompt (`ai/roles/<role>.yaml`, loaded and validated at worker start). The session runs on the step's `model` if it sets one, otherwise on the role's. An unknown role fails the job without a retry.
+
+   `ai/models.yaml` lists the models each runtime profile may use. The API and the worker both load it with the roles (`loadAiConfig` in `@factory/ai-gateway`) and refuse to start if a role names another model. The API also refuses a workflow file whose step names one, naming the file and the field.
 2. Create or reuse the run's git worktree on `factory/run-<runId>` under `FACTORY_WORKSPACES_DIR`.
 3. Start an Agent SDK session in it, with the profile's tools, the sandbox and the read-deny list.
 4. Heartbeat every third of the lease time, send events in batches, and ask the operator when the session wants a tool the profile does not pre-approve.

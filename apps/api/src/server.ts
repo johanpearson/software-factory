@@ -1,3 +1,4 @@
+import { loadAiConfig } from "@factory/ai-gateway";
 import { createDb } from "@factory/db";
 import { WorkflowEngine } from "@factory/engine";
 import { reveal } from "@factory/secrets";
@@ -36,7 +37,9 @@ const engine = new WorkflowEngine({
 });
 await engine.start();
 // A bad file stops the API here, naming the file, instead of failing when someone starts a run.
-for (const definition of loadWorkflowFiles(config.FACTORY_AI_DIR)) {
+// The roles load too, so the API and the worker refuse the same files (#202).
+const aiConfig = loadAiConfig(config.FACTORY_AI_DIR);
+for (const definition of loadWorkflowFiles(config.FACTORY_AI_DIR, aiConfig.models)) {
 	const { created } = await engine.runs.registerDefinition(definition, {
 		type: "system",
 		id: "api-startup",
