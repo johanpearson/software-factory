@@ -1,5 +1,5 @@
 // Product queries and the row mapping.
-import type { ProductStatus, ProductView } from "@factory/contracts";
+import type { ProductId, ProductStatus, ProductView } from "@factory/contracts";
 import { product, type schema } from "@factory/db";
 import { desc, eq } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
@@ -8,7 +8,8 @@ type Db = NodePgDatabase<typeof schema>;
 
 export function toProductView(row: typeof product.$inferSelect): ProductView {
 	return {
-		id: row.id,
+		// A uuid column the engine wrote, so it is branded here rather than parsed again.
+		id: row.id as ProductId,
 		ideaId: row.ideaId,
 		name: row.name,
 		status: row.status as ProductStatus,
@@ -30,7 +31,7 @@ export async function loadProducts(db: Db, limit: number): Promise<ProductView[]
 }
 
 /** Returns null when the product does not exist. */
-export async function loadProduct(db: Db, productId: string): Promise<ProductView | null> {
+export async function loadProduct(db: Db, productId: ProductId): Promise<ProductView | null> {
 	const [row] = await db.select().from(product).where(eq(product.id, productId)).limit(1);
 	return row ? toProductView(row) : null;
 }

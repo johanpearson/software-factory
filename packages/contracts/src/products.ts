@@ -2,6 +2,13 @@
 import { z } from "zod";
 import { BoundArtefact } from "./approvals.ts";
 
+/**
+ * A product's id. The brand stops a run or idea id from being passed where a product id belongs.
+ * Parse one at the boundary (`ProductId.parse`); the engine's row mapper brands what it reads.
+ */
+export const ProductId = z.uuid().brand<"ProductId">();
+export type ProductId = z.infer<typeof ProductId>;
+
 export const ProductStatus = z.enum(["draft", "defining", "defined"]);
 export type ProductStatus = z.infer<typeof ProductStatus>;
 
@@ -11,7 +18,7 @@ export const PromoteIdeaRequest = z.strictObject({
 export type PromoteIdeaRequest = z.infer<typeof PromoteIdeaRequest>;
 
 export const ProductView = z.object({
-	id: z.uuid(),
+	id: ProductId,
 	ideaId: z.uuid(),
 	name: z.string(),
 	status: ProductStatus,

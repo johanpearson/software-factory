@@ -31,6 +31,7 @@ A personal, supervised AI software factory. One operator; agents do the work; hu
 - Tests: Vitest; DB tests use Testcontainers Postgres (no mocks of the DB layer); one Playwright smoke test per critical UI flow.
 - Small PRs, each with tests and a short rationale. Update docs and ADRs in the same change when behaviour or decisions change.
 - Code ratchet (ADR 0011): new files score 10 on `pnpm ratchet`, and a change may not lower any file's score compared with `main`. Use domain types (branded ids, parameter objects) rather than bare `string`/`number` parameters, which the primitive-parameters rule counts.
+- Branded ids: define them in `packages/contracts` with Zod, like `ProductId = z.uuid().brand<"ProductId">()`. Brand an id where it enters: parse it from HTTP params or bodies, and cast it once in the engine's row mapper (the column is a uuid the engine wrote). Never write `type X = string`. `ProductId` is the first; when you touch code that passes another id as a bare `string`, brand that id the same way.
 - Write plainly in docs and comments. Comment *why*, not *what*.
 
 ## Skills (pstack subset)
