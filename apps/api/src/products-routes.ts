@@ -1,4 +1,4 @@
-import { PromoteIdeaRequest } from "@factory/contracts";
+import { ProductId, PromoteIdeaRequest } from "@factory/contracts";
 import type { Actor, WorkflowEngine } from "@factory/engine";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -11,6 +11,7 @@ export interface ProductsDeps {
 }
 
 const IdParams = z.object({ id: z.uuid() });
+const ProductParams = z.object({ id: ProductId });
 
 export function registerProductRoutes(app: FastifyInstance, deps: ProductsDeps): void {
 	const { engine } = deps;
@@ -27,24 +28,24 @@ export function registerProductRoutes(app: FastifyInstance, deps: ProductsDeps):
 
 	app.get("/products/:id", async (request) => {
 		actorOf(request);
-		return engine.products.get(IdParams.parse(request.params).id);
+		return engine.products.get(ProductParams.parse(request.params).id);
 	});
 
 	app.get("/products/:id/documents", async (request) => {
 		actorOf(request);
 		return {
-			documents: await engine.products.documents({ productId: IdParams.parse(request.params).id }),
+			documents: await engine.products.documents(ProductParams.parse(request.params).id),
 		};
 	});
 
 	app.get("/products/:id/usage", async (request) => {
 		actorOf(request);
-		return engine.products.usage(IdParams.parse(request.params).id);
+		return engine.products.usage(ProductParams.parse(request.params).id);
 	});
 
 	app.post("/products/:id/define", async (request, reply) => {
 		const actor = actorOf(request);
-		const started = await engine.products.define(IdParams.parse(request.params).id, actor);
+		const started = await engine.products.define(ProductParams.parse(request.params).id, actor);
 		return reply.code(201).send(started);
 	});
 

@@ -1,4 +1,4 @@
-import { ProductView } from "@factory/contracts";
+import { ProductId, ProductView } from "@factory/contracts";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -77,7 +77,17 @@ describe("promoting an idea", () => {
 			NotFoundError,
 		);
 		await expect(
-			engine.products.get("00000000-0000-4000-8000-000000000000"),
+			engine.products.get(ProductId.parse("00000000-0000-4000-8000-000000000000")),
 		).rejects.toBeInstanceOf(NotFoundError);
+	});
+});
+
+// Checked by tsc as much as by Vitest: the brand is what keeps another id out (#210).
+describe("ProductId", () => {
+	it("refuses a plain string at compile time and anything but a uuid at runtime", async () => {
+		const ideaId = await ideaWithStatus("accepted");
+		// @ts-expect-error an idea id is a string, not a ProductId
+		await expect(engine.products.get(ideaId)).rejects.toBeInstanceOf(NotFoundError);
+		expect(ProductId.safeParse("not-a-uuid").success).toBe(false);
 	});
 });

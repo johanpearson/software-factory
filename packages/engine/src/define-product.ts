@@ -1,3 +1,4 @@
+import type { ProductId } from "@factory/contracts";
 import { idea, product } from "@factory/db";
 import { and, eq } from "drizzle-orm";
 import { audit } from "./audit.ts";
@@ -10,7 +11,7 @@ import { startRun } from "./start-run.ts";
 export const PRODUCT_DEFINE_KEY = "product.define";
 
 /** Moves a draft product to `defining` and returns what the agents read about it. */
-async function claimProduct(ctx: EngineContext, tx: Tx, productId: string) {
+async function claimProduct(ctx: EngineContext, tx: Tx, productId: ProductId) {
 	// The status guard is in the UPDATE, so two concurrent calls cannot both pass it.
 	const [claim] = await tx.db
 		.update(product)
@@ -33,7 +34,7 @@ async function claimProduct(ctx: EngineContext, tx: Tx, productId: string) {
 export async function startProductDefinition(
 	ctx: EngineContext,
 	tx: Tx,
-	productId: string,
+	productId: ProductId,
 	actor: Actor,
 ): Promise<{ runId: string }> {
 	requireOperator(actor, "define products");

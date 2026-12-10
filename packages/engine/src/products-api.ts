@@ -1,5 +1,5 @@
 // The engine's product commands and queries.
-import type { ProductDocument, ProductView, UsageTotals } from "@factory/contracts";
+import type { ProductDocument, ProductId, ProductView, UsageTotals } from "@factory/contracts";
 import type { Actor, Db, EngineContext } from "./context.ts";
 import { startProductDefinition } from "./define-product.ts";
 import { NotFoundError } from "./errors.ts";
@@ -20,7 +20,7 @@ export class ProductsApi {
 		return transaction(this.#ctx, (tx) => promoteIdea(tx, promotion, actor));
 	}
 
-	define(productId: string, actor: Actor): Promise<{ runId: string }> {
+	define(productId: ProductId, actor: Actor): Promise<{ runId: string }> {
 		return transaction(this.#ctx, (tx) => startProductDefinition(this.#ctx, tx, productId, actor));
 	}
 
@@ -28,7 +28,7 @@ export class ProductsApi {
 		return read(this.#ctx, (db) => loadProducts(db, limit));
 	}
 
-	async get(productId: string): Promise<ProductView> {
+	async get(productId: ProductId): Promise<ProductView> {
 		const found = await read(this.#ctx, (db) => loadProduct(db, productId));
 		if (!found) throw new NotFoundError(`no product ${productId}`);
 		return found;
@@ -36,7 +36,7 @@ export class ProductsApi {
 
 	/** Reads something about one product, or throws NotFoundError when it does not exist. */
 	#ofProduct<T>(query: {
-		productId: string;
+		productId: ProductId;
 		load: (db: Db, product: ProductView) => Promise<T>;
 	}): Promise<T> {
 		return read(this.#ctx, async (db) => {
@@ -47,12 +47,12 @@ export class ProductsApi {
 	}
 
 	/** The documents approved at the product's definition gates, latest approved commit per path. */
-	documents(query: { productId: string }): Promise<ProductDocument[]> {
-		return this.#ofProduct({ ...query, load: loadProductDocuments });
+	documents(productId: ProductId): Promise<ProductDocument[]> {
+		return this.#ofProduct({ productId, load: loadProductDocuments });
 	}
 
 	/** Notional usage of the product's runs, its idea's assessments included. */
-	usage(productId: string): Promise<UsageTotals> {
+	usage(productId: ProductId): Promise<UsageTotals> {
 		return this.#ofProduct({ productId, load: loadProductUsage });
 	}
 }

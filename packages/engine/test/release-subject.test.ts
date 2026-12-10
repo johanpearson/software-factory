@@ -1,4 +1,5 @@
 // Issue #182: a failed or cancelled run hands its idea or product back, so it can be started again.
+import { ProductId } from "@factory/contracts";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { WorkflowEngine } from "../src/index.ts";
@@ -63,7 +64,7 @@ const definition: Subject = {
 		);
 		return product.id;
 	},
-	start: (id) => engine.products.define(id, operator),
+	start: (id) => engine.products.define(ProductId.parse(id), operator),
 };
 
 /** A subject with its run under way. */

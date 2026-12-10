@@ -1,4 +1,4 @@
-import { CostReport, type PeriodCost } from "@factory/contracts";
+import { CostReport, type PeriodCost, ProductId } from "@factory/contracts";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { monthPeriods, weekPeriods } from "../src/cost.ts";
@@ -96,7 +96,7 @@ describe("cost periods", () => {
 describe("a defined product's cost", () => {
 	// Unique roles keep these tests apart from usage that other test files record.
 	const role = uniqueKey("role");
-	let productId: string;
+	let productId: ProductId;
 	let report: CostReport;
 
 	beforeAll(async () => {
@@ -169,7 +169,7 @@ describe("cost report", () => {
 			notionalCostUsd: 0,
 		});
 		await expect(
-			engine.products.usage("00000000-0000-4000-8000-000000000000"),
+			engine.products.usage(ProductId.parse("00000000-0000-4000-8000-000000000000")),
 		).rejects.toBeInstanceOf(NotFoundError);
 	});
 });

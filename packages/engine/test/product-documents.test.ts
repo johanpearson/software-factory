@@ -1,5 +1,5 @@
 // The documents the product page lists after product.define (#197).
-import { ProductDocument } from "@factory/contracts";
+import { ProductDocument, ProductId } from "@factory/contracts";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { NotFoundError, type WorkflowEngine } from "../src/index.ts";
@@ -29,7 +29,7 @@ interface Gate {
 }
 
 /** A product whose definition run is a fresh draft-review run. */
-async function definedProduct(): Promise<{ productId: string; runId: string }> {
+async function definedProduct(): Promise<{ productId: ProductId; runId: string }> {
 	const { id: ideaId } = await engine.ideas.create(
 		{ title: "Docs idea", description: "", tags: [], source: "manual" },
 		operator,
@@ -95,7 +95,7 @@ describe("a product's documents", () => {
 		});
 		await gate({ runId, files: [{ path: "products/p/personas.md", c: "d" }] });
 
-		const documents = (await engine.products.documents({ productId })).map((d) =>
+		const documents = (await engine.products.documents(productId)).map((d) =>
 			ProductDocument.parse(d),
 		);
 		expect(documents.map((d) => [d.path, d.commitSha[0]])).toEqual([
@@ -108,9 +108,9 @@ describe("a product's documents", () => {
 	it("has none before the definition run starts, and refuses an unknown product", async () => {
 		const { productId } = await definedProduct();
 		await owner.query("update product set define_run_id = null where id = $1", [productId]);
-		expect(await engine.products.documents({ productId })).toEqual([]);
+		expect(await engine.products.documents(productId)).toEqual([]);
 		await expect(
-			engine.products.documents({ productId: "00000000-0000-4000-8000-000000000000" }),
+			engine.products.documents(ProductId.parse("00000000-0000-4000-8000-000000000000")),
 		).rejects.toBeInstanceOf(NotFoundError);
 	});
 });
