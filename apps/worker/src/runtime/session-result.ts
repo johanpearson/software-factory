@@ -1,7 +1,7 @@
+import type { SessionOutcome } from "@factory/ai-gateway";
 import type { JobResult, ProducedArtefact } from "@factory/contracts";
 import { pickOutcome } from "./outcome.ts";
 import { toResumeAt } from "./resume-at.ts";
-import type { SessionOutcome } from "./run-session.ts";
 
 export const failed = (error: string, retryable: boolean): JobResult => ({
 	status: "failed",

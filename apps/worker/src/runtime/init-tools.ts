@@ -1,4 +1,4 @@
-import type { ToolProfile } from "./tool-profiles.ts";
+import type { ToolGrant } from "@factory/ai-gateway";
 
 /** The session exposes a tool its profile does not grant. */
 export class ToolPolicyError extends Error {
@@ -12,7 +12,7 @@ export class ToolPolicyError extends Error {
  */
 export function assertInitTools(
 	reported: readonly string[],
-	profile: ToolProfile,
+	profile: ToolGrant,
 ): { missing: string[] } {
 	const granted = new Set(profile.tools);
 	const extra = reported.filter((t) => !granted.has(t));

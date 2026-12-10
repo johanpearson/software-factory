@@ -5,6 +5,10 @@ import type { WorkerApi } from "../api-client.ts";
 import { KeyedLock } from "./keyed-lock.ts";
 import { RoleRegistry } from "./role-files.ts";
 import type { RunJobDeps } from "./run-job.ts";
+import {
+	createSubscriptionRuntime,
+	type StartSession,
+} from "./subscription/subscription-runtime.ts";
 import { TOOL_PROFILES } from "./tool-profiles.ts";
 
 export const msg = (m: unknown) => m as SDKMessage;
@@ -47,7 +51,8 @@ export function harness(
 		getApproval: async () => ({ approvalId: "a", status: "pending", decisionReason: null }),
 		...api,
 	};
-	const deps: RunJobDeps = {
+	// Tests swap `startSession` after building the deps, so the runtime reads it at call time.
+	const deps: RunJobDeps & { startSession: StartSession } = {
 		api: fullApi,
 		roles: new RoleRegistry(
 			new Map([
@@ -60,7 +65,10 @@ export function harness(
 				for (const m of messages) yield msg(m);
 			})();
 		},
-		workerEnv: { PATH: "/usr/bin", HOME: "/home/op" },
+		runtime: createSubscriptionRuntime({
+			workerEnv: { PATH: "/usr/bin", HOME: "/home/op" },
+			startSession: (input) => deps.startSession(input),
+		}),
 		repoDir: "/home/op/repo",
 		workspacesRoot: "/home/op/factory/workspaces",
 		log: createLogger({ name: "test", redactor: new Redactor(), level: "silent" }),

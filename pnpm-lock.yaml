@@ -112,6 +112,9 @@ importers:
       '@anthropic-ai/claude-agent-sdk':
         specifier: ^0.3.335
         version: 0.3.335(@anthropic-ai/sdk@1.16.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(zod@4.6.7)
+      '@factory/ai-gateway':
+        specifier: workspace:*
+        version: link:../../packages/ai-gateway
       '@factory/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -131,6 +134,12 @@ importers:
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
+
+  packages/ai-gateway:
+    dependencies:
+      '@factory/contracts':
+        specifier: workspace:*
+        version: link:../contracts
 
   packages/contracts:
     dependencies:
