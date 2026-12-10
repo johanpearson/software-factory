@@ -16,7 +16,7 @@ Verdicts: **Adopt** (use now, after the standard review), **Trial** (time-boxed 
 | **Lighthouse CI** | Perf/a11y/SEO gate | **Adopt** | 5 | Free, scriptable quality gate in CI |
 | **Google Stitch** + MCP + official skills | UI design generation | **Trial → Adopt for Stage 4** | 4 | Good design-to-code path via DESIGN.md; Labs product with quota and auth rough edges |
 | **RTK** (Rust Token Killer) | Output compression hook | **Trial** | 1–3 | May stretch Pro limits; measure first, it rewrites your shell commands |
-| **Context7** | Library docs MCP | **Trial** | 3 | Current library docs reduce hallucinated APIs; third-party service sees your queries |
+| **Context7** | Library docs MCP | **Trial** | 5 | Current library docs reduce hallucinated APIs; third-party service sees your queries |
 | **Anthropic frontend-design skill** | UI code quality skill | **Trial** | 4 | Useful when UI is built in code without Stitch; overlaps Stitch's taste-design |
 | **OpenSpec** | Spec format | **Hold** (borrow ideas) | — | Lightweight living-spec ideas fit the artefacts model; the factory lifecycle already covers its workflow |
 | **Spec Kit** (GitHub) | Spec-driven toolkit | **Hold** | — | Overlaps factory Stages 2–6 and pstack; would be a second lifecycle |
@@ -85,7 +85,7 @@ pstack's `unslop` skill "removes AI tells" from writing **[V]**. Use it for Tech
 
 ### Context7
 
-An MCP server (Upstash) that serves version-specific library documentation to agents **[A]**. It reduces hallucinated APIs for fast-moving libraries. Concerns: a third-party service sees which libraries you query; rate limits on the free tier. Trial in Phase 3 at project scope; adopt if it measurably reduces fix-up iterations.
+An MCP server (Upstash) that serves version-specific library documentation to agents **[A]**. It reduces hallucinated APIs for fast-moving libraries. Concerns: a third-party service sees which libraries you query; rate limits on the free tier. Trial in Phase 5 at project scope, when agents write code ([ADR 0014](../decisions/0014-subscription-only.md)); adopt if it measurably reduces fix-up iterations.
 
 ### Spec-driven frameworks: Spec Kit, OpenSpec, BMAD, Superpowers, Ponytail
 

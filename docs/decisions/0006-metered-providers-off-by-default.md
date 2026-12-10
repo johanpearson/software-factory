@@ -1,6 +1,6 @@
 # ADR 0006 — Metered AI providers off by default, budget-gated
 
-**Status:** Accepted · **Date:** 2026-12-02 · **Decision:** D6 in [Phase 0](../phase-0/README.md) · Q3, Q4, Q5 answered
+**Status:** Superseded by [ADR 0014](0014-subscription-only.md) · **Date:** 2026-12-02 · **Decision:** D6 in [Phase 0](../phase-0/README.md) · Q3, Q4, Q5 answered
 
 ## Context
 

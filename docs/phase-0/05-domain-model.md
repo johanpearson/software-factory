@@ -47,14 +47,14 @@ Entities such as `Requirement`, `Feature`, `UserStory` and `ArchitectureDecision
 | CapabilityVersion / CapabilityInstallation | ⏸ Phase 4 | Version pin lives on Capability until multiple installs exist |
 | AIProvider / AIModel / ModelDeployment | ✅ file + table | `ai/models.yaml` synced; deployment mapping is a column set until Foundry is enabled |
 | UsageRecord | ✅ table | Every session/call, including subscription |
-| Budget | ⏸ Phase 3 | Scope (global / product / workflow / role / provider) + period + limit + alert thresholds. Deferred: nothing is metered before Phase 3, and Phase 2 shows notional cost only |
+| Budget | ⏸ Not planned | Scope (global / product / workflow / role / provider) + period + limit + alert thresholds. Dropped with metered providers ([ADR 0014](../decisions/0014-subscription-only.md)); the usage pages show notional cost only |
 | AuditEvent | ✅ table | Append-only |
 | *New:* RuntimeProfile | ✅ file + table | See [03 §4](03-ai-provider-strategy.md#4-switching-between-local-and-cloud-execution) |
 | *New:* Worker | ✅ table | Registered workers, capabilities, last heartbeat, token hash |
 
 ## 3. Domain model diagram (MVP)
 
-Project (Phase 5) and Budget (Phase 3) are left out until they are built.
+Project (Phase 5) is left out until it is built; Budget is left out ([ADR 0014](../decisions/0014-subscription-only.md)).
 
 ```mermaid
 erDiagram
