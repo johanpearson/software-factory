@@ -22,6 +22,7 @@ import { IdeasApi } from "./ideas-api.ts";
 import { expireLeases } from "./lease-end.ts";
 import { ProductsApi } from "./products-api.ts";
 import { RunsApi } from "./runs-api.ts";
+import { SettingsApi } from "./settings-api.ts";
 import { applyStepEvent } from "./step-events.ts";
 import { transaction } from "./unit-of-work.ts";
 import { UsageApi } from "./usage-api.ts";
@@ -84,6 +85,8 @@ export class WorkflowEngine {
 	/** Enrolment, authentication and the job lease cycle. */
 	readonly workers: WorkersApi;
 	readonly usage: UsageApi;
+	/** Worker concurrency and quiet hours, which every lease checks. */
+	readonly settings: SettingsApi;
 	readonly #ctx: EngineContext;
 	readonly #pollingIntervalSeconds: number;
 	readonly #leaseSweepSeconds: number;
@@ -98,6 +101,7 @@ export class WorkflowEngine {
 		this.products = new ProductsApi(this.#ctx);
 		this.workers = new WorkersApi(this.#ctx);
 		this.usage = new UsageApi(this.#ctx);
+		this.settings = new SettingsApi(this.#ctx);
 		this.#pollingIntervalSeconds = options.pollingIntervalSeconds ?? 2;
 		this.#leaseSweepSeconds = options.leaseSweepSeconds ?? 10;
 	}

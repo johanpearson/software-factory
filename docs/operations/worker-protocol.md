@@ -14,7 +14,7 @@ Send the token on every later call as `Authorization: Bearer <token>`.
 
 | Call | Purpose |
 |---|---|
-| `POST /worker/lease` `{ waitSeconds }` | Long-poll, at most 25 s. Returns `{ job }`; `job` is `null` if nothing was queued. |
+| `POST /worker/lease` `{ waitSeconds }` | Long-poll, at most 25 s. Returns `{ job }`; `job` is `null` if nothing was queued, quiet hours are on, or the concurrency limit is reached. |
 | `POST /worker/jobs/:stepRunId/heartbeat` | Extends the lease. The reply says `cancelRequested` when the operator cancelled the run. |
 | `POST /worker/jobs/:stepRunId/events` | Appends up to 100 events to the run log. Event kinds are listed in `packages/contracts/src/worker.ts`. |
 | `POST /worker/jobs/:stepRunId/approvals` | Asks the operator to allow a tool the session's profile does not pre-approve. Returns `201` with `{ approvalId, status: "pending" }`. |
@@ -22,6 +22,15 @@ Send the token on every later call as `Authorization: Bearer <token>`.
 | `POST /worker/jobs/:stepRunId/complete` | Ends the attempt: `completed` with an outcome and the artefacts it committed (repo, path, commit SHA, content hash), `failed` (retryable or not), `cancelled`, or `paused`. |
 
 A lease lasts 60 s from the last heartbeat. Heartbeat at least every 20 s.
+
+## Concurrency and quiet hours
+
+The operator sets both on the dashboard's Settings page (`GET` and `POST /settings/worker`, operator only). The API applies them when it hands out a job, so a change takes effect at the next lease request without restarting the worker:
+
+- **Concurrency** (1 or 2, default 1) is the most jobs that may hold a lease at once, across all workers.
+- **Quiet hours** are a daily window, in a named time zone, in which no job starts. A window whose end is before its start runs past midnight. Jobs already running finish.
+
+Every lease locks the settings row, so two requests at once cannot both take the last slot. Merge steps count like agent steps.
 
 ## Usage
 
@@ -37,7 +46,7 @@ When the Pro plan's limit stops a session, finish the job with `{ status: "pause
 
 ## What the worker does with a job
 
-`pnpm --filter @factory/worker start` leases one job at a time and runs it:
+`pnpm --filter @factory/worker start` keeps two lease requests open, so it can run as many jobs as the concurrency setting allows. Jobs of the same run take turns, because they share the run's worktree; a waiting job keeps heartbeating and holds its slot. For each job it:
 
 1. Parse the leased step and look up the role's tool profile and prompt (`ai/roles/<role>.yaml`, loaded and validated at worker start). An unknown role fails the job without a retry.
 2. Create or reuse the run's git worktree on `factory/run-<runId>` under `FACTORY_WORKSPACES_DIR`.

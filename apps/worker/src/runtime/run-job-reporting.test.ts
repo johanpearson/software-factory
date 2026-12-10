@@ -6,6 +6,7 @@ import type { JobLease, JobResult } from "@factory/contracts";
 import { createLogger, Redactor } from "@factory/secrets";
 import { describe, expect, it } from "vitest";
 import { LeaseLostError, type WorkerApi } from "../api-client.ts";
+import { KeyedLock } from "./keyed-lock.ts";
 import { RoleRegistry } from "./role-files.ts";
 import { type RunJobDeps, runJob } from "./run-job.ts";
 import { TOOL_PROFILES } from "./tool-profiles.ts";
@@ -79,6 +80,7 @@ function setup(api: Partial<WorkerApi>, session: { delayMs: number }) {
 		repoDir: "/home/op/repo",
 		workspacesRoot: "/home/op/factory/workspaces",
 		log: createLogger({ name: "test", redactor: new Redactor(), level: "silent" }),
+		lock: new KeyedLock(),
 		prepareWorktree: async ({ runId, workspacesRoot }) => ({
 			path: `${workspacesRoot}/${runId}`,
 			branch: `factory/run-${runId}`,

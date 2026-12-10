@@ -30,6 +30,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+	// POST /settings/worker below sets a real limit; later files expect the lifted one.
+	await owner?.query("update worker_settings set concurrency = 1000");
 	await h?.close();
 	await engine?.stop();
 	await owner?.end();
@@ -195,6 +197,8 @@ const CASES: Record<string, (headers: Headers) => Promise<Call>> = {
 		);
 		return operatorCall(`/products/${product.id}/define`);
 	},
+	"POST /settings/worker": async () =>
+		operatorCall("/settings/worker", { concurrency: 2, quietHours: null }),
 	"POST /approvals/:id/decision": async (headers) => {
 		const created = await h.app.inject({
 			method: "POST",

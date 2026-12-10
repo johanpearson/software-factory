@@ -1,11 +1,13 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createLogger, createSecretResolver, envSource, Redactor, reveal } from "@factory/secrets";
-import { ApiError, createWorkerApi } from "./api-client.ts";
+import { createWorkerApi } from "./api-client.ts";
 import { Config } from "./config.ts";
 import { checkPushToken } from "./github-token-check.ts";
+import { leaseLoops } from "./lease-loop.ts";
 import { createBaseRefresher } from "./runtime/base-branch.ts";
 import { createGitHubApi } from "./runtime/github-api.ts";
 import { createPullClient } from "./runtime/github-pulls.ts";
+import { KeyedLock } from "./runtime/keyed-lock.ts";
 import { createGitPublisher } from "./runtime/publish-artefacts.ts";
 import { createPullRequestOpener } from "./runtime/pull-request.ts";
 import { loadRoles } from "./runtime/role-files.ts";
@@ -17,11 +19,7 @@ const redactor = new Redactor();
 const secrets = createSecretResolver({ sources: [envSource(process.env)], redactor });
 const log = createLogger({ name: "worker", redactor });
 
-const LEASE_WAIT_SECONDS = 20;
-const MAX_BACKOFF_MS = 30_000;
-
 type WorkerConfig = ReturnType<typeof Config.parse>;
-type WorkerApi = ReturnType<typeof createWorkerApi>;
 
 /**
  * What steps that touch the incubator need: the publisher, the pull request merger and the base
@@ -61,41 +59,11 @@ function stopOnSignal(): AbortController {
 	const stop = new AbortController();
 	for (const signal of ["SIGINT", "SIGTERM"] as const) {
 		process.once(signal, () => {
-			log.info({ signal }, "stopping after the current job");
+			log.info({ signal }, "stopping after the current jobs");
 			stop.abort();
 		});
 	}
 	return stop;
-}
-
-/** A revoked token will never recover; the rest is the API being away or restarting. */
-function assertRetryable(err: unknown): void {
-	if (err instanceof ApiError && err.status === 401) {
-		throw new Error("the API rejected the worker token; enrol again");
-	}
-}
-
-/** One job at a time: sessions share the operator's Pro limits (02 §6). */
-async function leaseLoop(stop: AbortController, api: WorkerApi, deps: Omit<RunJobDeps, "api">) {
-	let backoffMs = 1000;
-	while (!stop.signal.aborted) {
-		try {
-			const { job } = await api.lease(LEASE_WAIT_SECONDS, stop.signal);
-			backoffMs = 1000;
-			if (!job) continue;
-			log.info(
-				{ stepRunId: job.stepRunId, stepKey: job.stepKey, attempt: job.attempt },
-				"leased job",
-			);
-			await runJob(job, { api, ...deps });
-		} catch (err) {
-			if (stop.signal.aborted) break;
-			assertRetryable(err);
-			log.warn({ err, retryInMs: backoffMs }, "lease failed");
-			await new Promise((resolve) => setTimeout(resolve, backoffMs));
-			backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
-		}
-	}
 }
 
 async function main(): Promise<void> {
@@ -115,15 +83,18 @@ async function main(): Promise<void> {
 		{ api: config.FACTORY_API_URL, workspaces: config.FACTORY_WORKSPACES_DIR },
 		"worker started",
 	);
-	await leaseLoop(stop, api, {
+	const deps: RunJobDeps = {
+		api,
 		roles,
 		startSession: ({ prompt, options }) => query({ prompt, options }),
 		workerEnv: process.env,
 		repoDir: config.FACTORY_REPO_DIR,
 		workspacesRoot: config.FACTORY_WORKSPACES_DIR,
 		log,
+		lock: new KeyedLock(),
 		...incubator,
-	});
+	};
+	await leaseLoops({ api, runJob: (job) => runJob(job, deps), stop, log });
 	log.info("worker stopped");
 }
 

@@ -10,6 +10,7 @@ import { LeaseLostError } from "../api-client.ts";
 import type { BaseRefresher } from "./base-branch.ts";
 import { EventSink } from "./event-sink.ts";
 import { ToolPolicyError } from "./init-tools.ts";
+import type { KeyedLock } from "./keyed-lock.ts";
 import type { PullClient } from "./merge-pull.ts";
 import { missingArtefacts } from "./produces.ts";
 import type { ArtefactPublisher } from "./publish-artefacts.ts";
@@ -26,6 +27,11 @@ export interface RunJobDeps extends AgentDeps {
 	roles: RoleRegistry;
 	repoDir: string;
 	log: Logger;
+	/**
+	 * Shared by every job in the process. Jobs of one run take turns, because they share its
+	 * worktree, and worktree setup takes turns, because it changes the main checkout.
+	 */
+	lock: KeyedLock;
 	/** Overridable for tests. */
 	prepareWorktree?: typeof ensureWorktree;
 	/**
@@ -101,7 +107,10 @@ export async function runJob(lease: JobLease, deps: RunJobDeps): Promise<void> {
 
 	let result: JobResult;
 	try {
-		result = await execute(lease, deps, run);
+		// The heartbeat already runs, so a job waiting for its run's turn keeps its lease.
+		result = await deps.lock.run(`run:${lease.runId}`, () =>
+			executeUnlessStopped(lease, deps, run),
+		);
 		if (control.cancelled) result = { status: "cancelled" };
 		await sink.flush();
 	} catch (err) {
@@ -146,6 +155,15 @@ function prepare(
 	return { step, setup, profile: TOOL_PROFILES[setup.profile] };
 }
 
+/**
+ * A cancel or a lost lease that came while the job waited for its turn has already fired the
+ * abort, which a session started now would never hear, so the job stops here instead.
+ */
+function executeUnlessStopped(lease: JobLease, deps: RunJobDeps, run: RunHandles) {
+	if (run.control.abort.signal.aborted) return Promise.resolve<JobResult>({ status: "cancelled" });
+	return execute(lease, deps, run);
+}
+
 async function execute(lease: JobLease, deps: RunJobDeps, run: RunHandles): Promise<JobResult> {
 	if ((lease.step as { type?: unknown }).type === "merge") return runMerge(lease, deps.pulls);
 	const prepared = prepare(lease, deps);
@@ -153,12 +171,14 @@ async function execute(lease: JobLease, deps: RunJobDeps, run: RunHandles): Prom
 	const { step } = prepared;
 	const { refreshBase } = deps;
 
-	const worktree = await (deps.prepareWorktree ?? ensureWorktree)({
-		repoDir: deps.repoDir,
-		workspacesRoot: deps.workspacesRoot,
-		runId: lease.runId,
-		base: refreshBase ? () => refreshBase(deps.repoDir) : undefined,
-	});
+	const worktree = await deps.lock.run("checkout", () =>
+		(deps.prepareWorktree ?? ensureWorktree)({
+			repoDir: deps.repoDir,
+			workspacesRoot: deps.workspacesRoot,
+			runId: lease.runId,
+			base: refreshBase ? () => refreshBase(deps.repoDir) : undefined,
+		}),
+	);
 	const agentRun = { signal: run.control.abort.signal, sink: run.sink, log: run.log };
 	const outcome = await runAgent(lease, deps, { ...prepared, worktree }, agentRun);
 	const result = toResult(outcome, step.outcomes, () =>
