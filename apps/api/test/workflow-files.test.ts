@@ -11,6 +11,10 @@ const SHIPPED_AI_DIR = fileURLToPath(new URL("../../../ai", import.meta.url));
 function aiDirWith(files: Record<string, string>): string {
 	const dir = mkdtempSync(join(tmpdir(), "ai-"));
 	mkdirSync(join(dir, "workflows"));
+	writeFileSync(
+		join(dir, "models.yaml"),
+		"profiles:\n  claude-code/subscription:\n    models: [haiku, sonnet, opus]\n",
+	);
 	for (const [name, text] of Object.entries(files))
 		writeFileSync(join(dir, "workflows", name), text);
 	return dir;
@@ -31,6 +35,20 @@ steps:
       - to: $succeed
 `;
 
+const agentStep = (key: string, model: string) => `
+key: ${key}
+version: 1
+start: draft
+steps:
+  draft:
+    type: agent_task
+    role: product_manager
+    model: ${model}
+    instructions: Draft it.
+    next:
+      - to: $succeed
+`;
+
 describe("loadWorkflowFiles", () => {
 	it("loads and validates each definition", () => {
 		const defs = loadWorkflowFiles(aiDirWith({ "t.one.yaml": minimal("t.one") }));
@@ -40,6 +58,19 @@ describe("loadWorkflowFiles", () => {
 	it("names the file when a definition is invalid", () => {
 		const dir = aiDirWith({ "t.bad.yaml": minimal("t.bad").replace("start: a", "start: nope") });
 		expect(() => loadWorkflowFiles(dir)).toThrow(/t\.bad\.yaml.*unknown step "nope"/);
+	});
+
+	it.each([
+		{ model: "opus", loads: true },
+		{ model: "gpt-5", loads: false },
+	])("checks a step's model override ($model) against ai/models.yaml", ({ model, loads }) => {
+		const dir = aiDirWith({ "t.agent.yaml": agentStep("t.agent", model) });
+		const load = () => loadWorkflowFiles(dir);
+		if (loads) expect(load()[0]?.steps.draft).toMatchObject({ model });
+		else
+			expect(load).toThrow(
+				/t\.agent\.yaml: steps\.draft\.model: "gpt-5" is not in ai\/models\.yaml for claude-code\/subscription/,
+			);
 	});
 
 	it("refuses a key that does not match the file name", () => {

@@ -1,3 +1,4 @@
+import { loadAiConfig } from "@factory/ai-gateway";
 import { createLogger, createSecretResolver, envSource, Redactor, reveal } from "@factory/secrets";
 import { createWorkerApi } from "./api-client.ts";
 import { Config } from "./config.ts";
@@ -9,7 +10,6 @@ import { createPullClient } from "./runtime/github-pulls.ts";
 import { KeyedLock } from "./runtime/keyed-lock.ts";
 import { createGitPublisher } from "./runtime/publish-artefacts.ts";
 import { createPullRequestOpener } from "./runtime/pull-request.ts";
-import { loadRoles } from "./runtime/role-files.ts";
 import { type RunJobDeps, runJob } from "./runtime/run-job.ts";
 import { createSubscriptionRuntime } from "./runtime/subscription/subscription-runtime.ts";
 import { assertSubscriptionEnvironment } from "./subscription-guard.ts";
@@ -70,7 +70,7 @@ async function main(): Promise<void> {
 	assertSubscriptionEnvironment(process.env);
 	const config = Config.parse(process.env);
 	// A bad role file stops the worker here, naming the file, not at the first job that needs it.
-	const roles = loadRoles(config.FACTORY_AI_DIR);
+	const { roles } = loadAiConfig(config.FACTORY_AI_DIR);
 	const api = createWorkerApi({
 		baseUrl: config.FACTORY_API_URL,
 		// Issued once by POST /worker/enrol (docs/operations/worker-protocol.md).

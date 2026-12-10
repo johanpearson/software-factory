@@ -13,6 +13,7 @@
 		"worker:code": "tsx --env-file-if-exists=../../.env src/worker-code.ts"
 	},
 	"dependencies": {
+		"@factory/ai-gateway": "workspace:*",
 		"@factory/contracts": "workspace:*",
 		"@factory/db": "workspace:*",
 		"@factory/engine": "workspace:*",

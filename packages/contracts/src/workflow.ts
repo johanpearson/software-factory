@@ -64,6 +64,11 @@ export type ProducedArtefact = z.infer<typeof ProducedArtefact>;
 export const AgentTaskStep = z.strictObject({
 	type: z.literal("agent_task"),
 	role: z.string().min(1),
+	/**
+	 * Overrides the role's model for this step. The API checks it against `ai/models.yaml` when it
+	 * loads the workflow file.
+	 */
+	model: z.string().min(1).optional(),
 	instructions: z.string().min(1),
 	/** Outcomes the agent may report; transitions may only match these. */
 	outcomes: z.array(Outcome).min(1).default(["done"]),
