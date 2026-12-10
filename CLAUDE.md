@@ -68,7 +68,7 @@ Every change goes on a branch and through a PR with auto-merge (`gh pr merge --a
 |---|---|
 | `pnpm install` | Install workspace dependencies (build scripts are blocked by default; approve explicitly) |
 | `pnpm check` | Lint (Biome) + code ratchet + typecheck (tsc) + tests (Vitest). CI runs these, then builds the web app and runs `pnpm e2e` |
-| `pnpm ratchet` | Check that no changed file's score dropped compared with `origin/main`, and new files score 10 ([ADR 0011](docs/decisions/0011-code-ratchet-gate.md)). `--list` shows every file below 10 |
+| `pnpm ratchet` | Check that no changed file's score dropped compared with `origin/main`, and new files score 10. Runs the pinned [`code-ratchet`](https://www.npmjs.com/package/code-ratchet) package with `code-ratchet.config.json` ([ADR 0011](docs/decisions/0011-code-ratchet-gate.md), [ADR 0013](docs/decisions/0013-code-ratchet-package.md)). `--list` shows every file below 10 |
 | `pnpm e2e` | Playwright smoke test of the dashboard (starts its own Postgres via Docker; first run: `pnpm --filter @factory/web exec playwright install chromium`; set `E2E_API_PORT` and `E2E_WEB_PORT` to run beside a dev stack) |
 | `pnpm format` | Apply Biome formatting and safe fixes (Markdown is excluded so ADRs aren't rewritten) |
 | `pnpm bootstrap` | First-time local setup: install, `.env`, Postgres, migrations, operator login. Safe to re-run |

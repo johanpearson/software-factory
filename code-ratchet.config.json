@@ -1,0 +1,5 @@
+{
+	"roots": ["apps", "packages", "scripts"],
+	"source": "\\.(ts|tsx|mjs)$",
+	"test": "(^|/)(test|e2e)/|\\.(test|spec)\\.[a-z]+$"
+}

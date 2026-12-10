@@ -12,7 +12,7 @@
 		"typecheck": "pnpm -r typecheck",
 		"test": "pnpm -r test",
 		"check": "pnpm lint && pnpm ratchet && pnpm typecheck && pnpm test",
-		"ratchet": "pnpm --silent --filter @factory/code-ratchet ratchet",
+		"ratchet": "code-ratchet",
 		"db:up": "docker compose up -d postgres",
 		"db:down": "docker compose down",
 		"db:migrate": "pnpm --filter @factory/db migrate",
@@ -28,6 +28,7 @@
 	"devDependencies": {
 		"@biomejs/biome": "2.6.9",
 		"@types/node": "^26.6.11",
+		"code-ratchet": "0.2.0",
 		"typescript": "^7.0.2",
 		"vitest": "^5.1.2"
 	}
