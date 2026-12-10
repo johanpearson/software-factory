@@ -9,6 +9,7 @@ import type { CommandResult, EngineContext, Tx } from "./context.ts";
 import { enterBranch, enterStep } from "./enter-step.ts";
 import { ForbiddenError } from "./forbidden-error.ts";
 import { type Decision, decide, type EngineEvent, type StepClosing } from "./reducer.ts";
+import { releaseSubject } from "./release-subject.ts";
 import { event } from "./run-event.ts";
 import { type LockedRun, lockRun } from "./run-state.ts";
 
@@ -91,6 +92,8 @@ async function moveRun(ctx: EngineContext, tx: Tx, apply: ApplyRequest): Promise
 				type: `run.${next.status}`,
 				payload: { cause: apply.cause, error: next.error },
 			});
+			// Same transaction: the run and the idea or product it worked on cannot disagree.
+			await releaseSubject(tx.db, { runId, status: next.status, now });
 			break;
 	}
 }
