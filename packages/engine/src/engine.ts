@@ -5,6 +5,7 @@
 // enqueue happen in ONE transaction. pg-boss sends through the transaction's connection, so a
 // rollback also drops the job. Transitions on a run are serialised by locking its row.
 
+import type { ModelRouter } from "@factory/ai-gateway";
 import { QUEUE_SCHEMA } from "@factory/db";
 import pg from "pg";
 import { PgBoss } from "pg-boss";
@@ -45,6 +46,11 @@ export interface EngineOptions {
 	leaseSeconds?: number;
 	/** How often the engine looks for expired leases; 0 disables the timer (tests call it directly). */
 	leaseSweepSeconds?: number;
+	/**
+	 * Picks each agent step's runtime profile and model when it is leased (#203). Without it a
+	 * lease carries no execution and the worker fails agent steps.
+	 */
+	router?: ModelRouter;
 	/** Clock for lease times; tests move it instead of sleeping. */
 	now?: () => Date;
 }
@@ -70,6 +76,7 @@ function createContext(options: EngineOptions): EngineContext {
 		leaseSeconds: options.leaseSeconds ?? 60,
 		artefactResolver: options.artefactResolver,
 		artefactReader: options.artefactReader,
+		router: options.router,
 		definitions: new Map(),
 	};
 }

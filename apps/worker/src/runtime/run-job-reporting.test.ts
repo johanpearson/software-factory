@@ -49,6 +49,7 @@ const lease = (step: object = {}): JobLease => ({
 		...step,
 	},
 	runContext: {},
+	execution: { runtimeProfile: "claude-code/subscription", model: "sonnet" },
 	leaseExpiresAt: new Date().toISOString(),
 	leaseSeconds: 3,
 });

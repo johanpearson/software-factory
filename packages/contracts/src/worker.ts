@@ -52,6 +52,20 @@ export const LeaseRequest = z.strictObject({
 export type LeaseRequest = z.infer<typeof LeaseRequest>;
 
 /** What the worker needs to run one step. `step` is the pinned step definition. */
+/**
+ * Who runs a session and who pays for it. Subscription only (ADR 0014): adding a profile here
+ * needs a new ADR.
+ */
+export const RuntimeProfile = z.enum(["claude-code/subscription"]);
+export type RuntimeProfile = z.infer<typeof RuntimeProfile>;
+
+/** The profile and model the API routed an agent step to when it leased it (#203). */
+export const Execution = z.strictObject({
+	runtimeProfile: RuntimeProfile,
+	model: z.string().min(1),
+});
+export type Execution = z.infer<typeof Execution>;
+
 export const JobLease = z.object({
 	stepRunId: z.uuid(),
 	runId: z.uuid(),
@@ -61,6 +75,10 @@ export const JobLease = z.object({
 	// Set for a merge step: the commit its approval covers, or null if none could be found.
 	merge: z.strictObject({ approvedCommit: z.string().nullable() }).optional(),
 	runContext: z.record(z.string(), z.unknown()),
+	// Set for an agent step: the worker runs exactly this. Null for a merge step, or when the API
+	// has no route for the step's role; the worker then fails an agent step without a retry.
+	// Absent only from an API older than #203, which a restart of the API fixes.
+	execution: Execution.nullable().optional(),
 	leaseExpiresAt: z.iso.datetime(),
 	// The worker must heartbeat well inside this window.
 	leaseSeconds: z.number().int().positive(),

@@ -1,5 +1,5 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { SessionOutcome, ToolGrant } from "@factory/ai-gateway";
+import type { RuntimeProfileId, SessionOutcome, ToolGrant } from "@factory/ai-gateway";
 import type { WorkerEvent } from "@factory/contracts";
 import { assertInitTools } from "../init-tools.ts";
 import { errorText, subscriptionMeter } from "./usage.ts";
@@ -9,6 +9,8 @@ export interface RunSessionInput {
 	stream: AsyncIterable<SDKMessage>;
 	profile: ToolGrant;
 	role?: string;
+	/** The profile the API routed the step to; the usage record carries it. */
+	runtimeProfile?: RuntimeProfileId;
 	emit: (event: WorkerEvent) => void | Promise<void>;
 	/** Called once with the tools the session actually has, for the log. */
 	onInit?: (info: { tools: readonly string[]; missing: readonly string[] }) => void;
@@ -72,7 +74,8 @@ async function onRateLimit(state: SessionState, msg: Of<"rate_limit_event">): Pr
 }
 
 async function onResult(state: SessionState, msg: Of<"result">): Promise<Handled> {
-	const usage = subscriptionMeter.measure(msg, { role: state.input.role });
+	const { role, runtimeProfile } = state.input;
+	const usage = subscriptionMeter.measure(msg, { role, runtimeProfile });
 	// Kept on the run so "which model really ran" (#108) can be answered from the dashboard's
 	// events, not from a log that rotates away.
 	await state.input.emit({

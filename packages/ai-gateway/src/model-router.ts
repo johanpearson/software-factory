@@ -1,12 +1,10 @@
 // Which runtime profile and model a session uses. `ai/models.yaml` fills in the registry
-// (config/models-file.ts); #203 routes per job.
+// (config/models-file.ts); the API routes each agent step once, when it leases the job (#203).
+import type { Execution } from "@factory/contracts";
 import type { RuntimeProfileId } from "./agent-runtime.ts";
 
-export interface ModelChoice {
-	runtimeProfile: RuntimeProfileId;
-	/** The model name as the runtime understands it, such as "sonnet". */
-	model: string;
-}
+/** A runtime profile and a model name as that runtime understands it, such as "sonnet". */
+export type ModelChoice = Execution;
 
 /** The models the factory may use, by runtime profile. */
 export interface ModelRegistry {
@@ -15,7 +13,14 @@ export interface ModelRegistry {
 	allows(choice: ModelChoice): boolean;
 }
 
-/** Picks the profile and model for a role's step. */
+/** What routing looks at: the step's role and the step's own `model`, if it sets one. */
+export interface RouteTarget {
+	role: string;
+	model?: string;
+}
+
+/** Picks the profile and model for an agent step. */
 export interface ModelRouter {
-	route(target: { role: string; stepKey?: string }): ModelChoice;
+	/** Undefined when no role file defines the role. */
+	route(target: RouteTarget): ModelChoice | undefined;
 }
