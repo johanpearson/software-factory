@@ -19,7 +19,7 @@ A personal, supervised AI software factory. One operator; agents do the work; hu
 
 - Never set or read `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_FOUNDRY` or `CLAUDE_CODE_USE_BEDROCK` in worker code paths for the `claude-code/subscription` profile. The worker's startup guard must stay.
 - No secrets in code, prompts, logs, fixtures, workspace files or the browser. Use the secret resolver; log through the redacting logger.
-- Metered providers are off by default and budget-gated ($10/month global). Never add a silent fallback from subscription to a paid provider.
+- Subscription only ([ADR 0014](docs/decisions/0014-subscription-only.md)): no metered provider, API key or budget path. Adding one needs a new ADR. Never add a silent fallback from subscription to a paid provider.
 - No arbitrary command execution from the dashboard. Agent tool access comes only from tool profiles (`ai/roles/`).
 - No approval can be granted by an agent or programmatically, except by an approved auto-approval rule that is recorded on each use.
 - Third-party skills, plugins and MCP servers need a capability record and approval (`capabilities/registry.yaml`) before installation; install them pinned and project-scoped.
