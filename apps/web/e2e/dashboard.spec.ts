@@ -139,6 +139,16 @@ test("the cost page labels every figure notional and groups by product, role and
 	}
 });
 
+test("operator retires an unused workflow version and cannot retire a used one (#133)", async () => {
+	await goTo("Workflows");
+	await expectRow(/e2e\.brief\s+1.*Used by runs/);
+	await page
+		.getByRole("row", { name: /e2e\.unused/ })
+		.getByRole("button", { name: "Retire" })
+		.click();
+	await expectRow(/e2e\.unused\s+1.*Retired/);
+});
+
 test("operator signs in, finds the run, approves it with a reason", async () => {
 	// A reload keeps the session: the cookie is HTTP-only and the CSRF token comes back with it.
 	await page.goto("/#/overview");

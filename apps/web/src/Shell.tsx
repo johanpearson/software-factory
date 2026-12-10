@@ -11,6 +11,7 @@ import { Products } from "./pages/Products.tsx";
 import { RunDetail } from "./pages/RunDetail.tsx";
 import { Runs } from "./pages/Runs.tsx";
 import { Usage } from "./pages/Usage.tsx";
+import { Workflows } from "./pages/Workflows.tsx";
 import { parseRoute, type Route } from "./route.ts";
 import { useHash } from "./use-hash.ts";
 
@@ -26,6 +27,7 @@ const PAGES: { [K in Route["kind"]]: (route: Extract<Route, { kind: K }>) => Rea
 	approvals: () => <Approvals />,
 	usage: () => <Usage />,
 	cost: () => <Cost />,
+	workflows: () => <Workflows />,
 	not_found: () => <p>Page not found.</p>,
 };
 
@@ -50,7 +52,8 @@ export function Shell({ onLogout }: { onLogout: () => void }) {
 				<nav>
 					<a href="#/overview">Overview</a> <a href="#/ideas">Ideas</a>{" "}
 					<a href="#/products">Products</a> <a href="#/runs">Runs</a>{" "}
-					<a href="#/approvals">Approvals</a> <a href="#/usage">Usage</a> <a href="#/cost">Cost</a>
+					<a href="#/approvals">Approvals</a> <a href="#/usage">Usage</a> <a href="#/cost">Cost</a>{" "}
+					<a href="#/workflows">Workflows</a>
 				</nav>
 				<button type="button" onClick={logout}>
 					Sign out

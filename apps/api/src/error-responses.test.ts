@@ -1,5 +1,6 @@
 import {
 	ArtefactVerificationError,
+	DefinitionStateError,
 	ForbiddenError,
 	IdeaStateError,
 	InvalidEnrolmentError,
@@ -33,6 +34,7 @@ describe("responseFor", () => {
 		["an event the step cannot take", new InvalidEventError("bad"), 409, "conflict"],
 		["an idea in the wrong state", new IdeaStateError("state"), 409, "conflict"],
 		["a run in the wrong state", new RunStateError("state"), 409, "conflict"],
+		["a retired or kept definition", new DefinitionStateError("retired"), 409, "conflict"],
 	])("answers %s", (_what, error, status, code) => {
 		expect(responseFor(error)).toMatchObject({ status, body: { error: code } });
 	});

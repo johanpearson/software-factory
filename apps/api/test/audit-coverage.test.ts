@@ -166,6 +166,11 @@ const CASES: Record<string, (headers: Headers) => Promise<Call>> = {
 		await owner.query("update workflow_run set status = 'succeeded' where id = $1", [runId]);
 		return operatorCall(`/runs/${runId}/archive`);
 	},
+	"POST /workflows/:id/retire": async () => {
+		const key = await registerWork();
+		const unused = (await engine.definitions.list()).find((d) => d.key === key);
+		return operatorCall(`/workflows/${unused?.id}/retire`);
+	},
 	"POST /ideas": async () => operatorCall("/ideas", { title: "Audit me" }),
 	"POST /ideas/:id": async (headers) =>
 		operatorCall(`/ideas/${await createIdea(headers)}`, { title: "Edited" }),

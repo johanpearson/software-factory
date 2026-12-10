@@ -9,6 +9,7 @@ export type Route =
 	| { kind: "approvals" }
 	| { kind: "usage" }
 	| { kind: "cost" }
+	| { kind: "workflows" }
 	| { kind: "not_found" };
 
 const NOT_FOUND: Route = { kind: "not_found" };
@@ -22,6 +23,7 @@ const PAGES = new Map<string, Route>([
 	["approvals", { kind: "approvals" }],
 	["usage", { kind: "usage" }],
 	["cost", { kind: "cost" }],
+	["workflows", { kind: "workflows" }],
 ]);
 /** Sections whose second path segment is the id of one item. */
 const ITEMS = new Map<string, "run" | "idea" | "product">([

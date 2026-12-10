@@ -1,9 +1,9 @@
 import type { WorkflowDefinition } from "@factory/contracts";
 import { workflowDefinition } from "@factory/db";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import type { Db, EngineContext } from "./context.ts";
 import { parseDefinition } from "./definition.ts";
-import { NotFoundError } from "./errors.ts";
+import { DefinitionStateError, NotFoundError } from "./errors.ts";
 
 export interface DefinitionRef {
 	key: string;
@@ -28,19 +28,28 @@ export async function definitionById(
 	return def;
 }
 
+/**
+ * The id of the version to start. The latest skips retired versions; an explicit retired version
+ * is refused. FOR SHARE holds the row until the run is inserted, so a concurrent retire waits and
+ * then sees the run (retire-definition.ts).
+ */
 async function definitionIdOf(db: Db, ref: DefinitionRef): Promise<string> {
 	const [row] = await db
-		.select({ id: workflowDefinition.id })
+		.select({ id: workflowDefinition.id, retiredAt: workflowDefinition.retiredAt })
 		.from(workflowDefinition)
 		.where(
 			and(
 				eq(workflowDefinition.key, ref.key),
-				ref.version === undefined ? undefined : eq(workflowDefinition.version, ref.version),
+				ref.version === undefined
+					? isNull(workflowDefinition.retiredAt)
+					: eq(workflowDefinition.version, ref.version),
 			),
 		)
 		.orderBy(desc(workflowDefinition.version))
-		.limit(1);
+		.limit(1)
+		.for("share");
 	if (!row) throw new NotFoundError(`no definition ${ref.key}@${ref.version ?? "latest"}`);
+	if (row.retiredAt) throw new DefinitionStateError(`${ref.key}@${ref.version} is retired`);
 	return row.id;
 }
 

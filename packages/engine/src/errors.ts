@@ -9,6 +9,11 @@ export class DefinitionConflictError extends EngineError {
 	override name = "DefinitionConflictError";
 }
 
+/** The definition is retired, or cannot be retired: a run uses it, or the factory starts it. */
+export class DefinitionStateError extends EngineError {
+	override name = "DefinitionStateError";
+}
+
 export class NotFoundError extends EngineError {
 	override name = "NotFoundError";
 }

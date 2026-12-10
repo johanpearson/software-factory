@@ -79,6 +79,29 @@ await engine.runs.registerDefinition(
 	operator,
 );
 await engine.runs.start({ definitionKey: "e2e.brief" }, operator);
+// Registered and never started, so the Workflows page has one to retire (#133).
+await engine.runs.registerDefinition(
+	{
+		key: "e2e.unused",
+		version: 1,
+		start: "done",
+		steps: {
+			done: {
+				type: "approval",
+				kind: "stage_gate",
+				risk: "low",
+				requestedAction: "Nothing",
+				reason: "Seeded for the smoke test",
+				next: [
+					{ when: { outcome: "approved" }, to: "$succeed" },
+					{ when: { outcome: "changes_requested" }, to: "done" },
+					{ when: { outcome: "rejected" }, to: "$reject" },
+				],
+			},
+		},
+	},
+	operator,
+);
 
 // A run whose first attempt hit the usage limit, as a worker would report it (#50). The engine
 // requeues it, so the run page shows a paused attempt and a queued one.

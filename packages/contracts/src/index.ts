@@ -9,6 +9,7 @@ export type HealthResponse = z.infer<typeof HealthResponse>;
 export * from "./approvals.ts";
 export * from "./assessment.ts";
 export * from "./auth.ts";
+export * from "./definitions.ts";
 export * from "./front-matter.ts";
 export * from "./ideas.ts";
 export { branchOwners } from "./parallel-issues.ts";
