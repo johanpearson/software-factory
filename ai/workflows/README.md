@@ -23,6 +23,22 @@ After you add a workflow or raise a version, run `pnpm workflows:lock`. It adds 
 and never rewrites one, so it cannot hide an edit to a version that already exists. Entries for
 old versions stay.
 
+## Retiring a version
+
+Old versions and demo definitions stay in the database, because runs are pinned to them. The
+operator can retire a version on the Workflows page (`#/workflows`). A retired version cannot
+start a run: starting the latest skips it, and asking for it by number is refused. Its rows and
+its runs stay readable, and retiring is audited as `workflow_definition.retired`.
+
+Two kinds of version cannot be retired:
+
+- one that any run uses
+- the newest active version of `opportunity.assess` or `product.define`, which the dashboard's
+  buttons start
+
+The API registers every YAML file at startup. Registering a version that already exists changes
+nothing, so it does not undo a retirement. There is no way to un-retire a version yet.
+
 ## Step variables
 
 An `agent_task` step may use `{ideaId}` and `{productId}` in `instructions` and in `produces[].path`. The worker

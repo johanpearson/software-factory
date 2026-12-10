@@ -14,6 +14,7 @@ export type { EngineOptions } from "./engine.ts";
 export { WorkflowEngine } from "./engine.ts";
 export {
 	DefinitionConflictError,
+	DefinitionStateError,
 	IdeaStateError,
 	LeaseLostError,
 	NotFoundError,

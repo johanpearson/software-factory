@@ -102,6 +102,7 @@ export const workflowDefinition = pgTable(
 		hash: text("hash").notNull(),
 		definition: jsonb("definition").notNull(),
 		createdAt: createdAt(),
+		retiredAt: ts("retired_at"), // The only column that changes: no run starts on a retired version.
 	},
 	(t) => [
 		uniqueIndex("workflow_definition_key_version_uq").on(t.key, t.version),
@@ -361,8 +362,7 @@ export const jobLease = pgTable(
 	],
 );
 
-// Every AI interaction yields a row, including subscription sessions and failures
-// (domain model invariant 4).
+// Every AI interaction yields a row, subscription sessions and failures included (invariant 4).
 export const usageRecord = pgTable(
 	"usage_record",
 	{

@@ -17,6 +17,7 @@ import {
 	type EngineLogger,
 	SYSTEM,
 } from "./context.ts";
+import { DefinitionsApi } from "./definitions-api.ts";
 import { IdeasApi } from "./ideas-api.ts";
 import { expireLeases } from "./lease-end.ts";
 import { ProductsApi } from "./products-api.ts";
@@ -75,6 +76,8 @@ function createContext(options: EngineOptions): EngineContext {
 export class WorkflowEngine {
 	/** Definitions, runs, step outcomes and artefact references. */
 	readonly runs: RunsApi;
+	/** The definition list, and retiring a definition no run uses. */
+	readonly definitions: DefinitionsApi;
 	readonly approvals: ApprovalsApi;
 	readonly ideas: IdeasApi;
 	readonly products: ProductsApi;
@@ -89,6 +92,7 @@ export class WorkflowEngine {
 	constructor(options: EngineOptions) {
 		this.#ctx = createContext(options);
 		this.runs = new RunsApi(this.#ctx);
+		this.definitions = new DefinitionsApi(this.#ctx);
 		this.approvals = new ApprovalsApi(this.#ctx);
 		this.ideas = new IdeasApi(this.#ctx);
 		this.products = new ProductsApi(this.#ctx);

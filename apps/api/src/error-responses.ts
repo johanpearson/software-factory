@@ -1,5 +1,6 @@
 import {
 	ArtefactVerificationError,
+	DefinitionStateError,
 	ForbiddenError,
 	IdeaStateError,
 	InvalidEnrolmentError,
@@ -48,6 +49,7 @@ const rules: readonly ErrorRule[] = [
 	{ match: ArtefactVerificationError, status: 409, respond: conflict },
 	{ match: InvalidEventError, status: 409, respond: conflict },
 	{ match: IdeaStateError, status: 409, respond: conflict },
+	{ match: DefinitionStateError, status: 409, respond: conflict },
 	{ match: RunStateError, status: 409, respond: conflict },
 ];
 
