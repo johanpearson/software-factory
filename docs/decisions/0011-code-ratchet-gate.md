@@ -1,6 +1,6 @@
 # ADR 0011 — Code ratchet gate
 
-**Status:** Proposed · **Date:** 2026-12-08 · Adds a CI gate; see issue #135
+**Status:** Proposed · **Date:** 2026-12-08 · Adds a CI gate; see issue #135 · Where the tool lives: superseded by [ADR 0013](0013-code-ratchet-package.md)
 
 ## Context
 
@@ -10,7 +10,7 @@ TypeScript 7 has no JavaScript compiler API, so a script cannot get an AST from 
 
 ## Decision
 
-- **Our own score, per file, from 1 to 10.** `packages/code-ratchet` parses each non-generated `.ts`, `.tsx` and `.mjs` file under `apps/`, `packages/` and `scripts/` with `oxc-parser` (a pinned dev dependency, a native binary with no install script). A file starts at 10. Each rule that fires adds a weighted penalty, and the score is `1 + 9·e^(−total/12)`, so a very bad file still moves when it improves.
+- **Our own score, per file, from 1 to 10.** The [`code-ratchet`](https://www.npmjs.com/package/code-ratchet) package (in this repo as `packages/code-ratchet` until [ADR 0013](0013-code-ratchet-package.md)) parses each non-generated `.ts`, `.tsx` and `.mjs` file under `apps/`, `packages/` and `scripts/` with `oxc-parser` (a pinned dev dependency, a native binary with no install script). A file starts at 10. Each rule that fires adds a weighted penalty, and the score is `1 + 9·e^(−total/12)`, so a very bad file still moves when it improves.
 - **The target is 10, for source and tests alike.** Only a file with no findings scores 10. The weights only rank which file to fix first.
 - **Rules measure size, complexity, structure and duplication**, with our own names and thresholds:
 
@@ -48,7 +48,7 @@ TypeScript 7 has no JavaScript compiler API, so a script cannot get an AST from 
 
   When these rules were added, no function in the repo met all four hub-function conditions. The largest functions (the approval transaction in `engine.ts`, `decide` in `reducer.ts`) are used by no other named function, so the long-function and complexity rules carry them. 29 of 192 files had LCOM4 over 1.
 - **How the limits were set.** The complexity limits are strict on purpose: cyclomatic complexity from 9, with closures counted in the named function around them, so a function cannot hide branches in callbacks; a condition with 2 or more logical operators; and a named function of over 70 lines including its nested functions. File complexity (#147) catches a file with many medium-complex functions, none over a limit: `engine.ts`, `analyse.ts` and `github-artefacts.ts` had 184, 51 and 27 branches at means of 4.2, 4.0 and 4.4. Both the branch total and the mean must be over their limits, which keeps out large files of simple functions (`score.ts`: 31 branches, mean 2.2; `duplication.ts`: 31, mean 3.6). Duplicate search (#146, #152) was tuned on `engine.ts`, where functions such as `completeStep` and `failStep` were written from one template: it reported 4 copies before #152 and 20 functions once outlines were compared.
-- **Bare primitive parameters are scored.** When it was measured, 36% of typed parameters in source were bare primitives, mostly ids and paths typed `string`. Clearing it means domain types, such as branded ids (`RunId`, `IdeaId`) in `packages/contracts`, branded where a value enters at a boundary. `packages/code-ratchet` does this already with `RepoPath` and `Revision`. A plain alias such as `type RunId = string` passes the rule without the benefit, so reviews should reject it.
+- **Bare primitive parameters are scored.** When it was measured, 36% of typed parameters in source were bare primitives, mostly ids and paths typed `string`. Clearing it means domain types, such as branded ids (`RunId`, `IdeaId`) in `packages/contracts`, branded where a value enters at a boundary. The tool's own source does this already with `RepoPath` and `Revision`. A plain alias such as `type RunId = string` passes the rule without the benefit, so reviews should reject it.
 - **A ratchet against main, with nothing to record.** `pnpm ratchet` finds where the branch left `origin/main` (`git merge-base`), scores every changed file there and in the working tree, and fails when:
   - a changed file scores lower than it did on main
   - a new file scores below 10
@@ -56,7 +56,7 @@ TypeScript 7 has no JavaScript compiler API, so a script cannot get an AST from 
   A renamed file keeps its score from main, so moving a file is not penalised. Splitting a file does not escape the gate: the new files must score 10. Untracked files count as new, so a new file is checked before it is committed.
 - **No baseline file.** Main is the record. Improvements are kept because the next change is compared with the improved main. There is nothing to update by hand or by bot, and a change to a rule or weight never needs a re-baseline: both sides of the comparison are scored with the same rules.
 - **It runs in `pnpm check`** after lint, and as its own step in CI's `check` job. CI checks out the full history (`fetch-depth: 0`) so `origin/main` is there. `RATCHET_BASE` sets another ref to compare with. `pnpm ratchet --list` lists every file below 10, worst first.
-- **Settings in an optional config file (#185).** `code-ratchet.config.json` at the repo root can set `roots` (folders to score), `source` and `test` (regular expressions matched against repo-relative paths), `threshold` (the score a new file must reach, 1 to 10) and `base` (the ref to compare with). Every field is optional, and the defaults are the settings above, so this repo has no config file. An unknown key, a bad pattern or broken JSON stops `pnpm ratchet` with exit code 2. `RATCHET_BASE` wins over `base`. The rule limits are not configurable: they are what the score means. This prepares the tool to be used outside this repo (#186).
+- **Settings in an optional config file (#185).** `code-ratchet.config.json` at the repo root can set `roots` (folders to score), `source` and `test` (regular expressions matched against repo-relative paths), `threshold` (the score a new file must reach, 1 to 10) and `base` (the ref to compare with). Every field is optional, and the defaults were the settings above. Since [ADR 0013](0013-code-ratchet-package.md) the package's defaults are generic, and this repo's config file keeps the settings above. An unknown key, a bad pattern or broken JSON stops `pnpm ratchet` with exit code 2. `RATCHET_BASE` wins over `base`. The rule limits are not configurable: they are what the score means. This prepares the tool to be used outside this repo (#186).
 - **A codebase score, for information.** `pnpm ratchet` prints the mean file score weighted by lines, the plain mean and the count of files at 10, for source and tests separately (#148). `--list` adds the same figures at the merge base, so a branch shows its effect. Nothing gates on it.
 - **Not scored, on purpose:** anything based on team history, such as who changed a file and how often. With one operator it says little.
 

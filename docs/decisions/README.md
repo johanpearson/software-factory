@@ -16,3 +16,4 @@ Format: context → decision → consequences. An ADR is never edited after acce
 | [0010](0010-graduated-autonomy.md) | Graduated autonomy for approvals | Proposed | 2026-12-06 |
 | [0011](0011-code-ratchet-gate.md) | Code ratchet: our own score with a ratchet in CI | Proposed | 2026-12-07 |
 | [0012](0012-engine-facades.md) | The engine's public API is five facades | Proposed | 2026-12-08 |
+| [0013](0013-code-ratchet-package.md) | The code ratchet is an npm package | Proposed | 2026-12-10 |
