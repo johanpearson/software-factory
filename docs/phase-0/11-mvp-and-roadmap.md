@@ -4,6 +4,8 @@
 
 **The MVP is the smallest factory that can take a real idea through Stage 1 and into Stage 2 with approvals, run on the Pro subscription, and show what it did and what it cost.**
 
+**Status: complete** on 2026-12-10. The [Phase 1b demo](../operations/phase-1b-demo.md) showed acceptance 1, 3, 4 and 5, and the [Phase 2 demo](../operations/phase-2-demo.md) showed acceptance 2. Both demos used made-up ideas: while the factory is being built, exit demos use made-up ideas (operator decision, 2026-12-10).
+
 ### In the MVP
 
 | Area | Included |
@@ -43,7 +45,7 @@ The brief's phases are kept, but re-sequenced so that **execution happens early*
 | **0** | Research & architecture | This document set | Your approval of D1–D7 | ✅ |
 | **1a** | Skeleton | Monorepo, Compose, DB schema v1, auth, audit, engine core (sequential + approvals), worker lease/heartbeat, `claude-code/subscription` runtime, minimal UI (runs, approvals). Spike DBOS vs. own engine (1 day). Adopt pstack for building the factory. | A trivial `agent_task → approval` workflow runs end to end | M |
 | **1b** | Stage 1 workflow | `opportunity.assess`, Ideas UI, artefacts in git, usage meter, overview page | MVP acceptance 1, 3, 4, 5 | M |
-| **2** | Product management | Products UI, merge of approved documents, `product.define`, parallel steps, notional cost page | MVP acceptance 2 → **MVP complete**; no file scores below 10 on `pnpm ratchet` ([ADR 0011](../decisions/0011-code-ratchet-gate.md), #142) | M |
+| **2** | Product management | Products UI, merge of approved documents, `product.define`, parallel steps, notional cost page | MVP acceptance 2 → **MVP complete**; no file scores below 10 on `pnpm ratchet` ([ADR 0011](../decisions/0011-code-ratchet-gate.md), #142) | ✅ 2026-12-10 |
 | **3** | AI gateway & execution | Anthropic API model-call adapter (Haiku utility calls), `claude-code/anthropic-api` overflow profile behind approvals, routing with fallbacks, AI Providers page, budgets (table, settings, enforcement), worker concurrency and quiet hours, RTK + Context7 trials. Foundry adapters deferred until the operator enables Azure ([ADR 0006](../decisions/0006-metered-providers-off-by-default.md)) | A role can be switched to a metered profile by configuration only; the $10 budget is enforced | M |
 | **4** | Architecture & design | `architecture.design`, `design.create` with Stitch, Chrome DevTools MCP, capabilities page and evaluation workflow; redesign the factory UI through its own Stage 4 | One product has approved architecture and DESIGN.md | L |
 | **5** | Development automation | `plan.create` → GitHub issues, `task.implement` → PRs, `develop`/`review` tool profiles, Docker-isolated test runs, Playwright + Lighthouse CI templates, security review step, merge approvals | One product reaches a reviewed, tested MVP via factory PRs | L |
