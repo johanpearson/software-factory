@@ -4,7 +4,7 @@
 
 **The MVP is the smallest factory that can take a real idea through Stage 1 and into Stage 2 with approvals, run on the Pro subscription, and show what it did and what it cost.**
 
-**Status: complete** on 2026-12-10. The [Phase 1b demo](../operations/phase-1b-demo.md) showed acceptance 1, 3, 4 and 5, and the [Phase 2 demo](../operations/phase-2-demo.md) showed acceptance 2. Both demos used made-up ideas; the operator's real idea has not been run yet.
+**Status: complete** on 2026-12-10. The [Phase 1b demo](../operations/phase-1b-demo.md) showed acceptance 1, 3, 4 and 5, and the [Phase 2 demo](../operations/phase-2-demo.md) showed acceptance 2. Both demos used made-up ideas: while the factory is being built, exit demos use made-up ideas (operator decision, 2026-12-10).
 
 ### In the MVP
 

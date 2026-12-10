@@ -4,7 +4,7 @@ This records the run that closes Phase 2 and the MVP (issue #130). One idea went
 
 Run on 2026-12-10. Database times below are UTC. The dashboard shows local time, which is one hour later. The exit criteria are MVP acceptance 2 in [11 §1](../phase-0/11-mvp-and-roadmap.md#1-mvp-definition) and the Phase 2 row of the roadmap.
 
-The idea, "Warranty keeper", was made up for this demo, as the Phase 1b ideas were. The operator's real idea has not been through the flow yet. See [What the demo did not cover](#what-the-demo-did-not-cover).
+The idea, "Warranty keeper", was made up for this demo, as the Phase 1b ideas were. The operator decided on 2026-12-10 that exit demos use made-up ideas while the factory is still being built.
 
 ## What the demo proves
 
@@ -80,7 +80,7 @@ The cost page. "No product" holds the December sessions that belong to no produc
 
 ## What the demo did not cover
 
-- **The operator's real idea.** The MVP definition speaks of "a real idea". This demo used a made-up one, so the flow is proven but no real product exists yet. Running the operator's own idea through it is still to do.
+- **A real idea.** The MVP definition speaks of "a real idea". By the operator's decision, this demo used a made-up one, so the flow is proven but no real product exists yet.
 - **A change request at the scope gate.** The operator approved the first attempt. The revision loop on a parallel step (both branches run again with the reason) is covered by engine and API tests from #128, not by this demo.
 - **A failed or cancelled define run.** #182 returns the product to `draft`, and tests cover it. Nothing failed in this demo.
 - **The card's agent message.** On a gate that binds several producers, the card shows one producer's message, picked in no fixed order ([#196](https://github.com/johanpearson/software-factory/issues/196)).
