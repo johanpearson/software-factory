@@ -113,6 +113,7 @@ test("operator promotes an accepted idea and opens the new product (#125)", asyn
 	await expect(page.getByText("Status: draft")).toBeVisible();
 	await expect(page.getByRole("link", { name: "Accepted e2e idea" })).toBeVisible();
 	await expect(page.getByText("e2e/incubator")).toBeVisible();
+	await expect(page.getByText("Notional cost to date: $0.0000 over 0 sessions")).toBeVisible();
 
 	// Defining starts the Stage 2 run, which the page then links to.
 	await page.getByRole("button", { name: "Define product" }).click();
@@ -124,6 +125,18 @@ test("operator promotes an accepted idea and opens the new product (#125)", asyn
 	// The detail page also has an "All products" link, so "Products" would match twice.
 	await page.goto("/#/products");
 	await expectRow(/E2E product\s+defining/);
+});
+
+test("the cost page labels every figure notional and groups by product, role and workflow (#129)", async () => {
+	await goTo("Cost");
+	await expect(page.getByText(/All figures are notional/)).toBeVisible();
+	for (const name of [
+		"Notional cost by product, per month",
+		"Notional cost by role, per week",
+		"Notional cost by workflow, per week",
+	]) {
+		await expect(page.getByRole("heading", { name })).toBeVisible();
+	}
 });
 
 test("operator signs in, finds the run, approves it with a reason", async () => {

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { z } from "zod";
 import { apiPost } from "./api.ts";
 import { Approvals } from "./pages/Approvals.tsx";
+import { Cost } from "./pages/Cost.tsx";
 import { IdeaDetail } from "./pages/IdeaDetail.tsx";
 import { Ideas } from "./pages/Ideas.tsx";
 import { Overview } from "./pages/Overview.tsx";
@@ -24,6 +25,7 @@ const PAGES: { [K in Route["kind"]]: (route: Extract<Route, { kind: K }>) => Rea
 	run: (route) => <RunDetail id={route.id} />,
 	approvals: () => <Approvals />,
 	usage: () => <Usage />,
+	cost: () => <Cost />,
 	not_found: () => <p>Page not found.</p>,
 };
 
@@ -48,7 +50,7 @@ export function Shell({ onLogout }: { onLogout: () => void }) {
 				<nav>
 					<a href="#/overview">Overview</a> <a href="#/ideas">Ideas</a>{" "}
 					<a href="#/products">Products</a> <a href="#/runs">Runs</a>{" "}
-					<a href="#/approvals">Approvals</a> <a href="#/usage">Usage</a>
+					<a href="#/approvals">Approvals</a> <a href="#/usage">Usage</a> <a href="#/cost">Cost</a>
 				</nav>
 				<button type="button" onClick={logout}>
 					Sign out

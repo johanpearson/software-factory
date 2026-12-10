@@ -75,3 +75,31 @@ export const Overview = z.object({
 	subscriptionPausedUntil: z.iso.datetime().nullable(),
 });
 export type Overview = z.infer<typeof Overview>;
+
+/**
+ * One key's notional cost in one period (issue #129). `period` is the period's first day in UTC:
+ * a Monday for weeks, the 1st for months. `name` is the product's name; null for other keys.
+ */
+export const PeriodCost = z.object({
+	period: z.iso.date(),
+	key: z.string().nullable(),
+	name: z.string().nullable(),
+	sessions: z.int(),
+	inputTokens: z.number(),
+	outputTokens: z.number(),
+	notionalCostUsd: z.number(),
+});
+export type PeriodCost = z.infer<typeof PeriodCost>;
+
+/**
+ * Notional cost per product per month, and per week by role and by workflow (10 §4). The period
+ * lists run oldest first and include periods with no usage, so the page can draw empty columns.
+ */
+export const CostReport = z.object({
+	months: z.array(z.iso.date()),
+	weeks: z.array(z.iso.date()),
+	byProductMonth: z.array(PeriodCost),
+	byRoleWeek: z.array(PeriodCost),
+	byWorkflowWeek: z.array(PeriodCost),
+});
+export type CostReport = z.infer<typeof CostReport>;

@@ -10,5 +10,6 @@ export interface UsageDeps {
 export function registerUsageRoutes(app: FastifyInstance, deps: UsageDeps): void {
 	const { engine } = deps;
 	app.get("/usage", async (request) => engine.usage.summary(UsageQuery.parse(request.query)));
+	app.get("/usage/cost", async () => engine.usage.cost());
 	app.get("/overview", async () => engine.usage.overview());
 }

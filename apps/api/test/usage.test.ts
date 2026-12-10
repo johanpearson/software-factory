@@ -1,4 +1,4 @@
-import { Overview, UsageSummary } from "@factory/contracts";
+import { CostReport, Overview, UsageSummary } from "@factory/contracts";
 import { type Actor, WorkflowEngine } from "@factory/engine";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
@@ -33,16 +33,20 @@ const asOperator = { "x-test-actor": "operator" };
 
 describe("usage and overview API", () => {
 	it("answers 401 without an actor", async () => {
-		for (const url of ["/usage", "/overview"]) {
+		for (const url of ["/usage", "/usage/cost", "/overview"]) {
 			const res = await app.inject({ method: "GET", url });
 			expect(res.statusCode, url).toBe(401);
 		}
 	});
 
-	it("serves both read models in their contract shape", async () => {
+	it("serves the read models in their contract shape", async () => {
 		const usage = await app.inject({ method: "GET", url: "/usage", headers: asOperator });
 		expect(usage.statusCode).toBe(200);
 		expect(UsageSummary.parse(usage.json()).totals.sessions).toBeGreaterThanOrEqual(0);
+
+		const cost = await app.inject({ method: "GET", url: "/usage/cost", headers: asOperator });
+		expect(cost.statusCode).toBe(200);
+		expect(CostReport.parse(cost.json()).weeks).toHaveLength(8);
 
 		const overview = await app.inject({ method: "GET", url: "/overview", headers: asOperator });
 		expect(overview.statusCode).toBe(200);
