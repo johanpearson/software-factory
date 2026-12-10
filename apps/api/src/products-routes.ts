@@ -30,6 +30,11 @@ export function registerProductRoutes(app: FastifyInstance, deps: ProductsDeps):
 		return engine.products.get(IdParams.parse(request.params).id);
 	});
 
+	app.get("/products/:id/usage", async (request) => {
+		actorOf(request);
+		return engine.products.usage(IdParams.parse(request.params).id);
+	});
+
 	app.post("/products/:id/define", async (request, reply) => {
 		const actor = actorOf(request);
 		const started = await engine.products.define(IdParams.parse(request.params).id, actor);

@@ -9,6 +9,7 @@ const cases: [hash: string, route: Route][] = [
 	["#/runs/abc", { kind: "run", id: "abc" }],
 	["#/approvals", { kind: "approvals" }],
 	["#/usage", { kind: "usage" }],
+	["#/cost", { kind: "cost" }],
 	["#/ideas", { kind: "ideas" }],
 	["#/ideas/abc", { kind: "idea", id: "abc" }],
 	["#/products", { kind: "products" }],

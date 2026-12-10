@@ -28,7 +28,7 @@ const SESSION_LIMIT = 50;
 
 // Sums come back from Postgres as strings (bigint, numeric). float8 is exact up to 2^53, far
 // beyond any token count here.
-const totalsColumns = {
+export const totalsColumns = {
 	sessions: sql<number>`count(*)::int`,
 	failures: sql<number>`count(*) filter (where not ${usageRecord.success})::int`,
 	inputTokens: sql<number>`coalesce(sum(${usageRecord.inputTokens}), 0)::float8`,

@@ -3,6 +3,7 @@ import { apiGet } from "../api.ts";
 import { useResource } from "../resource.ts";
 import { DefineProduct } from "./DefineProduct.tsx";
 import { Loadable } from "./Loadable.tsx";
+import { ProductCost } from "./ProductCost.tsx";
 import { ProductOrigin } from "./ProductOrigin.tsx";
 import { Time } from "./Time.tsx";
 
@@ -28,6 +29,7 @@ export function ProductDetail({ id }: { id: string }) {
 								<a href={`#/runs/${product.defineRunId}`}>Open the definition run</a>
 							</p>
 						)}
+						<ProductCost productId={product.id} />
 						<ProductOrigin ideaId={product.ideaId} />
 						<h3>Documents</h3>
 						<p>
