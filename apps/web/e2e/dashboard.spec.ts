@@ -245,3 +245,19 @@ test("a run that hit the usage limit shows its paused attempt and the reason", a
 	// No retry was spent: the next attempt is the second, and it is waiting for the reset time.
 	await expect(timeline).toContainText("draft (attempt 2): queued");
 });
+
+test("operator sets worker concurrency and quiet hours, and they are kept (#55)", async () => {
+	await goTo("Settings");
+	const form = page.getByRole("form", { name: "Worker settings" });
+	await form.getByLabel("Jobs at once").selectOption("2");
+	await form.getByLabel("Quiet hours: start no jobs between").check();
+	await form.getByLabel("Start", { exact: true }).fill("22:00");
+	await form.getByLabel("End", { exact: true }).fill("07:00");
+	await form.getByRole("button", { name: "Save settings" }).click();
+	await expect(form.getByRole("alert")).toContainText("Saved");
+
+	await page.reload();
+	await expect(form.getByLabel("Jobs at once")).toHaveValue("2");
+	await expect(form.getByLabel("Start", { exact: true })).toHaveValue("22:00");
+	await expect(form.getByLabel("End", { exact: true })).toHaveValue("07:00");
+});

@@ -99,6 +99,13 @@
 			"when": 1796890717449,
 			"tag": "0013_definition_retired",
 			"breakpoints": true
+		},
+		{
+			"idx": 14,
+			"version": "7",
+			"when": 1796904522313,
+			"tag": "0014_worker_settings",
+			"breakpoints": true
 		}
 	]
 }

@@ -8,15 +8,18 @@ import { runContextFor } from "./run-context-for.ts";
 import { startLease } from "./start-lease.ts";
 import { touchWorker } from "./touch-worker.ts";
 import { transaction } from "./unit-of-work.ts";
+import { leaseAllowed } from "./worker-settings.ts";
 
 /**
  * Hands the next queued step to a worker, or returns null if there is none. The queue fetch,
  * the step's move to `running` and the lease row commit together, so a job is never held
- * without a lease row to expire.
+ * without a lease row to expire. During quiet hours, or while as many jobs as the concurrency
+ * setting allows hold a lease, there is no job to hand out.
  */
 export async function leaseJob(ctx: EngineContext, workerId: string): Promise<JobLease | null> {
 	await touchWorker(ctx, workerId);
 	return transaction(ctx, async (tx) => {
+		if (!(await leaseAllowed(ctx, tx))) return null;
 		const job = await nextLiveJob(ctx, tx);
 		if (!job) return null;
 		const { stepRunId, runId } = job;

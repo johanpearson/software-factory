@@ -2,6 +2,7 @@ import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { JobResult, WorkerEvent } from "@factory/contracts";
 import { createLogger, Redactor } from "@factory/secrets";
 import type { WorkerApi } from "../api-client.ts";
+import { KeyedLock } from "./keyed-lock.ts";
 import { RoleRegistry } from "./role-files.ts";
 import type { RunJobDeps } from "./run-job.ts";
 import { TOOL_PROFILES } from "./tool-profiles.ts";
@@ -63,6 +64,7 @@ export function harness(
 		repoDir: "/home/op/repo",
 		workspacesRoot: "/home/op/factory/workspaces",
 		log: createLogger({ name: "test", redactor: new Redactor(), level: "silent" }),
+		lock: new KeyedLock(),
 		prepareWorktree: async ({ runId, workspacesRoot }) => ({
 			path: `${workspacesRoot}/${runId}`,
 			branch: `factory/run-${runId}`,

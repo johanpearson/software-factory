@@ -3,9 +3,11 @@ import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
 import { runMigrations } from "../src/migrate.ts";
 import * as schema from "../src/schema.ts";
+import * as settingsSchema from "../src/settings-schema.ts";
 import { connect, ownerUrl } from "./helpers.ts";
 
-const schemaTables = Object.values(schema)
+// Every file drizzle.config.ts lists.
+const schemaTables = Object.values({ ...schema, ...settingsSchema })
 	.flatMap((value) => (is(value, PgTable) ? [getTableConfig(value).name] : []))
 	.sort();
 
