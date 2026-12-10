@@ -30,4 +30,5 @@ export {
 	type RunStatus,
 	type StepStatus,
 } from "./reducer.ts";
+export type { RunLinkPolicy } from "./run-links.ts";
 export { InvalidEnrolmentError } from "./workers.ts";

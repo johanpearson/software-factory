@@ -4,6 +4,8 @@ import { useResource } from "../resource.ts";
 import { AgentResult } from "./AgentResult.tsx";
 import { ArtefactList } from "./ArtefactList.tsx";
 import { Loadable } from "./Loadable.tsx";
+import { PullRequestLinks } from "./PullRequestLinks.tsx";
+import { RepositoryLinks } from "./RepositoryLinks.tsx";
 import { Time } from "./Time.tsx";
 
 export function RunDetail({ id }: { id: string }) {
@@ -14,7 +16,7 @@ export function RunDetail({ id }: { id: string }) {
 				<a href="#/runs">← Runs</a>
 			</p>
 			<Loadable state={state}>
-				{({ run, steps, events, artefacts }) => (
+				{({ run, steps, events, artefacts, repositories }) => (
 					<>
 						<h2>
 							{run.definitionKey} v{run.definitionVersion}
@@ -28,6 +30,7 @@ export function RunDetail({ id }: { id: string }) {
 								<a href="#/approvals">Decide in the approvals inbox</a>
 							</p>
 						)}
+						<RepositoryLinks repositories={repositories} />
 
 						<h3>Steps</h3>
 						<ol aria-label="Step timeline">
@@ -36,6 +39,7 @@ export function RunDetail({ id }: { id: string }) {
 									{s.branchOf && <>↳ branch of {s.branchOf}: </>}
 									{s.stepKey} (attempt {s.attempt}): {s.status}
 									{s.error && <> — {s.error}</>}
+									<PullRequestLinks pullRequest={s.pullRequest} />
 									<AgentResult output={s.output} />
 								</li>
 							))}

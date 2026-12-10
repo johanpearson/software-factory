@@ -192,7 +192,11 @@ const { id: acceptedIdeaId } = await engine.ideas.create(
 	{ title: "Accepted e2e idea", description: "", tags: [], source: "manual" },
 	operator,
 );
-await handle.db.update(idea).set({ status: "accepted" }).where(eq(idea.id, acceptedIdeaId));
+// Its assessment is the run above, so the idea page links to that run's pull request (#178).
+await handle.db
+	.update(idea)
+	.set({ status: "accepted", assessmentRunId: assessRunId })
+	.where(eq(idea.id, acceptedIdeaId));
 
 const app = buildApp({
 	engine,

@@ -42,6 +42,24 @@ export const ArchiveRunResponse = z.union([
 ]);
 export type ArchiveRunResponse = z.infer<typeof ArchiveRunResponse>;
 
+/**
+ * A pull request a step opened or merged, read from its output. The engine passes on only
+ * github.com links into a repository the run's artefacts live in, so the page can link to them.
+ */
+export const StepPullRequest = z.object({
+	url: z.url(),
+	mergeCommitSha: z
+		.string()
+		.regex(/^[0-9a-f]{40}$/)
+		.nullable(),
+	mergeCommitUrl: z.url().nullable(),
+});
+export type StepPullRequest = z.infer<typeof StepPullRequest>;
+
+/** A repository the run's artefacts live in, as "owner/name" and its github.com page. */
+export const RunRepository = z.object({ name: z.string(), url: z.url() });
+export type RunRepository = z.infer<typeof RunRepository>;
+
 export const StepRunView = z.object({
 	id: z.uuid(),
 	stepKey: z.string(),
@@ -52,6 +70,7 @@ export const StepRunView = z.object({
 	error: z.string().nullable(),
 	// What the worker reported, for example the agent's final message as { result }.
 	output: z.unknown().nullable(),
+	pullRequest: StepPullRequest.nullable(),
 	startedAt: z.iso.datetime().nullable(),
 	finishedAt: z.iso.datetime().nullable(),
 });
@@ -71,6 +90,7 @@ export const RunDetail = z.object({
 	steps: z.array(StepRunView),
 	events: z.array(RunEventView),
 	artefacts: z.array(ArtefactRef.extend({ title: z.string().nullable() })),
+	repositories: z.array(RunRepository),
 });
 export type RunDetail = z.infer<typeof RunDetail>;
 

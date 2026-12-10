@@ -14,6 +14,7 @@ import type { Actor, CommandResult, EngineContext } from "./context.ts";
 import { NotFoundError } from "./errors.ts";
 import type { EngineEvent } from "./reducer.ts";
 import { registerDefinition } from "./register-definition.ts";
+import type { RunLinkPolicy } from "./run-links.ts";
 import { loadRunDetail, loadRuns } from "./runs.ts";
 import { startRun } from "./start-run.ts";
 import { applyStepEvent } from "./step-events.ts";
@@ -98,8 +99,9 @@ export class RunsApi {
 		);
 	}
 
-	async get(runId: string): Promise<RunDetail> {
-		const detail = await read(this.#ctx, (db) => loadRunDetail(db, runId));
+	/** With no repositories to link to, the detail carries no links. */
+	async get(runId: string, links: RunLinkPolicy = { repos: [] }): Promise<RunDetail> {
+		const detail = await read(this.#ctx, (db) => loadRunDetail(db, runId, links));
 		if (!detail) throw new NotFoundError(`no run ${runId}`);
 		return detail;
 	}

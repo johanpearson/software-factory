@@ -6,6 +6,8 @@ import { UnauthenticatedError } from "./auth/index.ts";
 
 export interface RunsDeps {
 	engine: Pick<WorkflowEngine, "runs">;
+	/** The only repository the run page links to. Absent means no links. */
+	incubatorRepo?: string;
 }
 
 const IdParams = z.object({ id: z.uuid() });
@@ -13,12 +15,15 @@ const IdParams = z.object({ id: z.uuid() });
 // The global auth guard has already rejected anonymous callers and, for sessions, missing CSRF tokens.
 export function registerRunRoutes(app: FastifyInstance, deps: RunsDeps): void {
 	const { engine } = deps;
+	const links = { repos: deps.incubatorRepo ? [deps.incubatorRepo] : [] };
 
 	app.get("/runs", async (request) => ({
 		runs: await engine.runs.list(ListRunsQuery.parse(request.query)),
 	}));
 
-	app.get("/runs/:id", async (request) => engine.runs.get(IdParams.parse(request.params).id));
+	app.get("/runs/:id", async (request) =>
+		engine.runs.get(IdParams.parse(request.params).id, links),
+	);
 
 	// The engine writes the audit event in the same transaction as the run.
 	app.post("/runs", async (request, reply) => {

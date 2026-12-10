@@ -4,6 +4,7 @@ import { useResource } from "../resource.ts";
 import { IdeaActions } from "./IdeaActions.tsx";
 import { Loadable } from "./Loadable.tsx";
 import { PromoteIdea } from "./PromoteIdea.tsx";
+import { RunGitLinks } from "./RunGitLinks.tsx";
 import { StartAssessment } from "./StartAssessment.tsx";
 import { Time } from "./Time.tsx";
 
@@ -30,9 +31,12 @@ export function IdeaDetail({ id }: { id: string }) {
 
 						<h3>Opportunity assessment</h3>
 						{idea.assessmentRunId && (
-							<p>
-								<a href={`#/runs/${idea.assessmentRunId}`}>Open the assessment run</a>
-							</p>
+							<>
+								<p>
+									<a href={`#/runs/${idea.assessmentRunId}`}>Open the assessment run</a>
+								</p>
+								<RunGitLinks runId={idea.assessmentRunId} />
+							</>
 						)}
 						{idea.status === "captured" ? (
 							<StartAssessment ideaId={idea.id} onStarted={reload} />
