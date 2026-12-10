@@ -1,7 +1,8 @@
 import type { SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { RuntimeProfileId, UsageMeter } from "@factory/ai-gateway";
 import { UsageReport } from "@factory/contracts";
 
-export const SUBSCRIPTION_PROFILE = "claude-code/subscription";
+export const SUBSCRIPTION_PROFILE: RuntimeProfileId = "claude-code/subscription";
 
 /**
  * Maps the SDK's result message to a usage report. Cost is notional: the SDK prices the tokens
@@ -47,6 +48,11 @@ export function dominantModel(modelUsage: SDKResultMessage["modelUsage"]): strin
 function outranks(a: { cost: number; tokens: number }, b: { cost: number; tokens: number }) {
 	return a.cost === b.cost ? a.tokens > b.tokens : a.cost > b.cost;
 }
+
+/** The subscription adapter's UsageMeter: the SDK's result message becomes the usage record. */
+export const subscriptionMeter: UsageMeter<SDKResultMessage> = {
+	measure: (result, { role }) => usageFromResult(result, role),
+};
 
 export function errorText(result: SDKResultMessage): string {
 	if (result.subtype === "success") return result.result || "session ended with an error";

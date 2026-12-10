@@ -1,9 +1,9 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { WorkerEvent } from "@factory/contracts";
 import { describe, expect, it } from "vitest";
-import { ToolPolicyError } from "./init-tools.ts";
+import { ToolPolicyError } from "../init-tools.ts";
+import { TOOL_PROFILES } from "../tool-profiles.ts";
 import { runSession } from "./run-session.ts";
-import { TOOL_PROFILES } from "./tool-profiles.ts";
 
 // Messages are cast: the SDK's types carry dozens of fields the runner never reads.
 const msg = (m: unknown) => m as SDKMessage;

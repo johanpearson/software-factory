@@ -11,7 +11,7 @@ A personal, supervised AI software factory. One operator; agents do the work; hu
 
 - **Modular monolith.** `apps/api` hosts the API, workflow engine, approvals, gateway (direct model calls), metering and audit in one process. `apps/worker` is the only other process; it runs in WSL2 and **pulls** jobs over HTTP. Nothing on the operator machine listens beyond `localhost`.
 - **Module boundaries.** Packages expose a typed public API (`src/index.ts`); never import another package's internals. Contracts (Zod) live in `packages/contracts`, the DB schema in `packages/db`.
-- **Providers only behind four interfaces:** AgentRuntime, ModelClient, ModelRegistry/Router, UsageMeter (`packages/ai-gateway`). Workflows, roles and UI never import a provider SDK or name a provider.
+- **Providers only behind four interfaces:** AgentRuntime, ModelClient, ModelRegistry/Router, UsageMeter (`packages/ai-gateway`; ModelClient waits until a feature needs one, ADR 0014). Workflows, roles and UI never import a provider SDK or name a provider. In the worker only the adapter in `runtime/subscription/` imports the Agent SDK; `sdk-boundary.test.ts` fails otherwise.
 - **Documents live in git.** Lifecycle artefacts are markdown in product repos; the DB stores state, references (`repo`, `path`, `commit_sha`, `content_hash`) and approvals.
 - **Every state change is durable and audited.** Engine transitions, the `run_event` append and job enqueue happen in one transaction. Every mutating API call writes an `audit_event` in the same transaction.
 

@@ -9,6 +9,7 @@ import { LeaseLostError, type WorkerApi } from "../api-client.ts";
 import { KeyedLock } from "./keyed-lock.ts";
 import { RoleRegistry } from "./role-files.ts";
 import { type RunJobDeps, runJob } from "./run-job.ts";
+import { createSubscriptionRuntime } from "./subscription/subscription-runtime.ts";
 import { TOOL_PROFILES } from "./tool-profiles.ts";
 
 // What a job reports and drops when the API or the publisher misbehaves. The happy paths and the
@@ -70,13 +71,15 @@ function setup(api: Partial<WorkerApi>, session: { delayMs: number }) {
 		roles: new RoleRegistry(
 			new Map([["product_manager", { profile: "author", model: "sonnet", prompt: "PM" }]]),
 		),
-		startSession: () =>
-			(async function* () {
-				yield msg(init);
-				await new Promise((r) => setTimeout(r, session.delayMs));
-				yield msg(done);
-			})(),
-		workerEnv: { PATH: "/usr/bin", HOME: "/home/op" },
+		runtime: createSubscriptionRuntime({
+			workerEnv: { PATH: "/usr/bin", HOME: "/home/op" },
+			startSession: () =>
+				(async function* () {
+					yield msg(init);
+					await new Promise((r) => setTimeout(r, session.delayMs));
+					yield msg(done);
+				})(),
+		}),
 		repoDir: "/home/op/repo",
 		workspacesRoot: "/home/op/factory/workspaces",
 		log: createLogger({ name: "test", redactor: new Redactor(), level: "silent" }),

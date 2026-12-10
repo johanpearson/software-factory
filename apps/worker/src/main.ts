@@ -1,4 +1,3 @@
-import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createLogger, createSecretResolver, envSource, Redactor, reveal } from "@factory/secrets";
 import { createWorkerApi } from "./api-client.ts";
 import { Config } from "./config.ts";
@@ -12,6 +11,7 @@ import { createGitPublisher } from "./runtime/publish-artefacts.ts";
 import { createPullRequestOpener } from "./runtime/pull-request.ts";
 import { loadRoles } from "./runtime/role-files.ts";
 import { type RunJobDeps, runJob } from "./runtime/run-job.ts";
+import { createSubscriptionRuntime } from "./runtime/subscription/subscription-runtime.ts";
 import { assertSubscriptionEnvironment } from "./subscription-guard.ts";
 
 // One redactor for the resolver and the logger: the token cannot reach a log line unmasked.
@@ -86,8 +86,7 @@ async function main(): Promise<void> {
 	const deps: RunJobDeps = {
 		api,
 		roles,
-		startSession: ({ prompt, options }) => query({ prompt, options }),
-		workerEnv: process.env,
+		runtime: createSubscriptionRuntime({ workerEnv: process.env }),
 		repoDir: config.FACTORY_REPO_DIR,
 		workspacesRoot: config.FACTORY_WORKSPACES_DIR,
 		log,

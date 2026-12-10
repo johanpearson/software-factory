@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { TOOL_PROFILES, ToolProfileName } from "../tool-profiles.ts";
 import { buildSessionOptions } from "./session-options.ts";
-import { TOOL_PROFILES, ToolProfileName } from "./tool-profiles.ts";
 
 const base = {
 	declaredPaths: [] as string[],

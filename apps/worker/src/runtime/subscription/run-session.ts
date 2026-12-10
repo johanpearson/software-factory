@@ -1,20 +1,13 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { UsageReport, WorkerEvent } from "@factory/contracts";
-import { assertInitTools } from "./init-tools.ts";
-import type { ToolProfile } from "./tool-profiles.ts";
-import { errorText, usageFromResult } from "./usage.ts";
-
-/** How one agent session ended. The caller maps it to a job result. */
-export type SessionOutcome =
-	| { kind: "completed"; result: string; usage: UsageReport }
-	// The Pro plan's limit was hit. The job is paused and requeued, not failed (10 §4).
-	| { kind: "usage_limit"; resetsAt?: Date; usage: UsageReport }
-	| { kind: "failed"; error: string; usage: UsageReport };
+import type { SessionOutcome, ToolGrant } from "@factory/ai-gateway";
+import type { WorkerEvent } from "@factory/contracts";
+import { assertInitTools } from "../init-tools.ts";
+import { errorText, subscriptionMeter } from "./usage.ts";
 
 export interface RunSessionInput {
 	/** The SDK's `query()` stream, injected so tests need no real session. */
 	stream: AsyncIterable<SDKMessage>;
-	profile: ToolProfile;
+	profile: ToolGrant;
 	role?: string;
 	emit: (event: WorkerEvent) => void | Promise<void>;
 	/** Called once with the tools the session actually has, for the log. */
@@ -79,7 +72,7 @@ async function onRateLimit(state: SessionState, msg: Of<"rate_limit_event">): Pr
 }
 
 async function onResult(state: SessionState, msg: Of<"result">): Promise<Handled> {
-	const usage = usageFromResult(msg, state.input.role);
+	const usage = subscriptionMeter.measure(msg, { role: state.input.role });
 	// Kept on the run so "which model really ran" (#108) can be answered from the dashboard's
 	// events, not from a log that rotates away.
 	await state.input.emit({

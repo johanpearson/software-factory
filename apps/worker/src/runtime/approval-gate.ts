@@ -1,4 +1,4 @@
-import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
+import type { ToolApprover } from "@factory/ai-gateway";
 import type { WorkerApi } from "../api-client.ts";
 
 export interface ApprovalGateOptions {
@@ -29,7 +29,7 @@ const sleepUnlessAborted = (ms: number, signal: AbortSignal) =>
  * `canUseTool` for a session: a tool its profile does not pre-approve becomes an approval the
  * operator decides. Every failure path denies. Nothing here can grant a tool by itself.
  */
-export function createApprovalGate(options: ApprovalGateOptions): CanUseTool {
+export function createApprovalGate(options: ApprovalGateOptions): ToolApprover {
 	const pollMs = options.pollMs ?? 2000;
 	const timeoutMs = options.timeoutMs ?? 30 * 60_000;
 	const sleep = options.sleep ?? sleepUnlessAborted;
