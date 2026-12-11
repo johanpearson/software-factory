@@ -38,6 +38,9 @@ const engine = new WorkflowEngine({
 	connectionString: databaseUrl,
 	artefactResolver: githubArtefacts,
 	artefactReader: githubArtefacts,
+	// The same list the reader allows, so no row is kept that reading would refuse (#207). Without
+	// an incubator nothing can be read, so nothing is recorded either.
+	artefactRepos: config.FACTORY_INCUBATOR_REPO ? [config.FACTORY_INCUBATOR_REPO] : [],
 	router: createModelRouter(aiConfig),
 });
 await engine.start();

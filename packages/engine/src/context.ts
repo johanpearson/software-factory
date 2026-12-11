@@ -8,6 +8,7 @@ import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type pg from "pg";
 import type { ConnectionOptions, PgBoss } from "pg-boss";
 import type { ArtefactReader, ArtefactResolver } from "./artefact-hosts.ts";
+import type { ArtefactRepos } from "./artefact-repos.ts";
 
 export type Db = NodePgDatabase<typeof schema>;
 
@@ -35,6 +36,8 @@ export interface EngineContext {
 	readonly leaseSeconds: number;
 	readonly artefactResolver: ArtefactResolver | undefined;
 	readonly artefactReader: ArtefactReader | undefined;
+	/** Where a reported or bound artefact may live; checked before it is written (#207). */
+	readonly artefactRepos: ArtefactRepos;
 	/** Picks each agent step's profile and model at lease time; without one, leases carry none. */
 	readonly router: ModelRouter | undefined;
 	// Definition rows never change once referenced, so caching by id is safe.

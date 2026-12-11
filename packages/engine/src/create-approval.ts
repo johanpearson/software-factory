@@ -3,6 +3,7 @@ import { approval } from "@factory/db";
 import { eq } from "drizzle-orm";
 import { loadApprovals } from "./approval-loading.ts";
 import { bindArtefacts } from "./artefact-binding.ts";
+import { assertConfiguredRepos } from "./artefact-repos.ts";
 import { audit } from "./audit.ts";
 import type { Actor, EngineContext, Tx } from "./context.ts";
 import { event } from "./run-event.ts";
@@ -19,6 +20,7 @@ export async function createApproval(
 	actor: Actor,
 ): Promise<ApprovalView> {
 	const { db } = tx;
+	assertConfiguredRepos(ctx.artefactRepos, input.artefacts);
 	if (input.runId) await lockRun(ctx, db, input.runId);
 	const [created] = await db
 		.insert(approval)

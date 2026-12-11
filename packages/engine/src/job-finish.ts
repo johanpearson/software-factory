@@ -1,6 +1,7 @@
 // A worker reports how its attempt ended; the engine decides what happens next.
 
 import type { JobResult } from "@factory/contracts";
+import { refuseUnconfiguredRepos } from "./artefact-repos.ts";
 import { type Actor, AGENT_TASK_QUEUE, type CommandResult, type EngineContext } from "./context.ts";
 import { endLease, type LeaseEndReason } from "./lease-end.ts";
 import { liveLease } from "./lease-guard.ts";
@@ -27,7 +28,10 @@ export async function finishJob(
 	const actor: Actor = { type: "worker", id: workerId };
 	return transaction(ctx, async (tx) => {
 		const lease = await liveLease(ctx, tx.db, holder);
-		const reported = await checkReportedArtefacts(tx.db, stepRunId, result);
+		const reported = refuseUnconfiguredRepos(
+			ctx.artefactRepos,
+			await checkReportedArtefacts(tx.db, stepRunId, result),
+		);
 		const ownerRunId = await findRunId(tx.db, stepRunId);
 		const applied = await applyStepEvent(ctx, tx, {
 			stepRunId,

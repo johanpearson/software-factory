@@ -42,6 +42,12 @@ export interface EngineOptions {
 	 * approved document. Without it that decision fails closed.
 	 */
 	artefactReader?: ArtefactReader;
+	/**
+	 * The repositories, as "owner/name", that artefacts may live in. A report or approval naming
+	 * another is refused before anything is written. Absent leaves them unchecked: the API always
+	 * passes it, and only tests and tools that record no artefacts leave it out.
+	 */
+	artefactRepos?: readonly string[];
 	/** How long a lease lasts without a heartbeat. */
 	leaseSeconds?: number;
 	/** How often the engine looks for expired leases; 0 disables the timer (tests call it directly). */
@@ -76,6 +82,7 @@ function createContext(options: EngineOptions): EngineContext {
 		leaseSeconds: options.leaseSeconds ?? 60,
 		artefactResolver: options.artefactResolver,
 		artefactReader: options.artefactReader,
+		artefactRepos: options.artefactRepos ? new Set(options.artefactRepos) : undefined,
 		router: options.router,
 		definitions: new Map(),
 	};
