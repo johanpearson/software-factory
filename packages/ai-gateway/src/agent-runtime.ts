@@ -1,14 +1,12 @@
 // How the factory runs one agent session, whatever runs it (CLAUDE.md: providers only behind four
 // interfaces). Workflows, roles and the worker's job loop see this; only an adapter sees a
 // provider SDK. ADR 0014 leaves one adapter: claude-code/subscription.
-import type { UsageReport, WorkerEvent } from "@factory/contracts";
+import { RuntimeProfile, type UsageReport, type WorkerEvent } from "@factory/contracts";
+import type { ModelChoice } from "./model-router.ts";
 
-/**
- * Who runs a session and who pays for it. Subscription only (ADR 0014): adding a profile here
- * needs a new ADR.
- */
-export const RUNTIME_PROFILES = ["claude-code/subscription"] as const;
-export type RuntimeProfileId = (typeof RUNTIME_PROFILES)[number];
+/** The runtime profiles, defined in contracts so the job lease can carry one (#203). */
+export const RUNTIME_PROFILES = RuntimeProfile.options;
+export type RuntimeProfileId = RuntimeProfile;
 
 /** Where the session works, which a tool grant may use to scope its rules. */
 export interface WorkspaceContext {
@@ -46,7 +44,8 @@ export type ToolApprover = (
 export interface AgentSessionRequest {
 	prompt: string;
 	role: string;
-	model: string;
+	/** The profile and model the API routed the step to. */
+	execution: ModelChoice;
 	/** Added to the runtime's own system prompt. */
 	rolePrompt: string;
 	maxTurns: number;

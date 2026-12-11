@@ -23,7 +23,7 @@ export async function leaseJob(ctx: EngineContext, workerId: string): Promise<Jo
 		const job = await nextLiveJob(ctx, tx);
 		if (!job) return null;
 		const { stepRunId, runId } = job;
-		const { step, leaseExpiresAt } = await startLease(ctx, tx, job, workerId);
+		const { step, leaseExpiresAt, execution } = await startLease(ctx, tx, job, workerId);
 		return {
 			stepRunId,
 			runId,
@@ -32,6 +32,7 @@ export async function leaseJob(ctx: EngineContext, workerId: string): Promise<Jo
 			step,
 			merge: await mergeTargetFor(tx.db, { runId, step }),
 			runContext: await runContextFor(tx.db, job),
+			execution,
 			leaseExpiresAt: leaseExpiresAt.toISOString(),
 			leaseSeconds: ctx.leaseSeconds,
 		};

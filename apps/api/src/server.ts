@@ -1,4 +1,4 @@
-import { loadAiConfig } from "@factory/ai-gateway";
+import { createModelRouter, loadAiConfig } from "@factory/ai-gateway";
 import { createDb } from "@factory/db";
 import { WorkflowEngine } from "@factory/engine";
 import { reveal } from "@factory/secrets";
@@ -30,15 +30,18 @@ if (!githubArtefacts) {
 	log.warn("GITHUB_TOKEN or FACTORY_INCUBATOR_REPO is not set; artefact approvals are disabled");
 }
 
+// The roles load before the engine: the router picks each agent step's model from them when the
+// step is leased (#203), and the API and the worker refuse the same files (#202). A changed role
+// file takes effect at the next API start.
+const aiConfig = loadAiConfig(config.FACTORY_AI_DIR);
 const engine = new WorkflowEngine({
 	connectionString: databaseUrl,
 	artefactResolver: githubArtefacts,
 	artefactReader: githubArtefacts,
+	router: createModelRouter(aiConfig),
 });
 await engine.start();
 // A bad file stops the API here, naming the file, instead of failing when someone starts a run.
-// The roles load too, so the API and the worker refuse the same files (#202).
-const aiConfig = loadAiConfig(config.FACTORY_AI_DIR);
 for (const definition of loadWorkflowFiles(config.FACTORY_AI_DIR, aiConfig.models)) {
 	const { created } = await engine.runs.registerDefinition(definition, {
 		type: "system",

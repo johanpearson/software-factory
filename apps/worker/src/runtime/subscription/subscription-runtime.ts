@@ -31,7 +31,7 @@ export function createSubscriptionRuntime(options: SubscriptionRuntimeOptions): 
 				cwd: workspace.cwd,
 				workerEnv: options.workerEnv,
 				otherPaths: workspace.otherPaths,
-				model: request.model,
+				model: request.execution.model,
 				rolePrompt: request.rolePrompt,
 				maxTurns: request.maxTurns,
 				canUseTool: request.approveTool,
@@ -41,6 +41,7 @@ export function createSubscriptionRuntime(options: SubscriptionRuntimeOptions): 
 				stream: startSession({ prompt: request.prompt, options: sessionOptions }),
 				profile: request.tools,
 				role: request.role,
+				runtimeProfile: request.execution.runtimeProfile,
 				emit: io.emit,
 				onInit: io.onInit,
 			});

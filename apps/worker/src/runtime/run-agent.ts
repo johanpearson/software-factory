@@ -1,7 +1,7 @@
 import { readdirSync } from "node:fs";
 import { posix } from "node:path";
 import type { AgentRuntime, RoleSetup, SessionOutcome } from "@factory/ai-gateway";
-import type { AgentTaskStep, JobLease } from "@factory/contracts";
+import type { AgentTaskStep, Execution, JobLease } from "@factory/contracts";
 import type { Logger } from "@factory/secrets";
 import type { WorkerApi } from "../api-client.ts";
 import { createApprovalGate } from "./approval-gate.ts";
@@ -28,6 +28,8 @@ export interface AgentWork {
 	step: ExpandedStep;
 	setup: RoleSetup;
 	profile: ToolProfile;
+	/** The lease's routed profile and model, checked against this worker's runtime (#203). */
+	execution: Execution;
 	worktree: { path: string };
 }
 
@@ -53,8 +55,7 @@ export async function runAgent(
 		{
 			prompt: buildPrompt(step, lease.runContext),
 			role: step.role,
-			// A step may override its role's model; the API checked it against ai/models.yaml.
-			model: step.model ?? setup.model,
+			execution: work.execution,
 			rolePrompt: setup.prompt,
 			maxTurns: deps.maxTurns ?? 40,
 			workspace: {

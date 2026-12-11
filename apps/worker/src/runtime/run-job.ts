@@ -16,6 +16,7 @@ import type { PullClient } from "./merge-pull.ts";
 import { missingArtefacts } from "./produces.ts";
 import type { ArtefactPublisher } from "./publish-artefacts.ts";
 import { publishStep } from "./publish-step.ts";
+import { routedExecution } from "./routed-execution.ts";
 import { type AgentDeps, type AgentWork, type ExpandedStep, runAgent } from "./run-agent.ts";
 import { runMerge } from "./run-merge.ts";
 import { failed, toResult } from "./session-result.ts";
@@ -152,7 +153,9 @@ function prepare(
 	const setup = deps.roles.setupFor(step.role);
 	if (!setup)
 		return { result: failed(`no tool profile is defined for role "${step.role}"`, false) };
-	return { step, setup, profile: TOOL_PROFILES[setup.profile] };
+	const execution = routedExecution(lease, deps.runtime);
+	if ("result" in execution) return execution;
+	return { step, setup, profile: TOOL_PROFILES[setup.profile], execution };
 }
 
 /**

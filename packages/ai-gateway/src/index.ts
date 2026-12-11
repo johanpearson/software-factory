@@ -20,5 +20,6 @@ export {
 	type RoleSetup,
 	ToolProfileName,
 } from "./config/role-files.ts";
-export type { ModelChoice, ModelRegistry, ModelRouter } from "./model-router.ts";
+export { createModelRouter } from "./config/role-router.ts";
+export type { ModelChoice, ModelRegistry, ModelRouter, RouteTarget } from "./model-router.ts";
 export type { UsageMeter } from "./usage-meter.ts";

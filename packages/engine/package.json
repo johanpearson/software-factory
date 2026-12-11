@@ -10,6 +10,7 @@
 		"test": "vitest run"
 	},
 	"dependencies": {
+		"@factory/ai-gateway": "workspace:*",
 		"@factory/contracts": "workspace:*",
 		"@factory/db": "workspace:*",
 		"drizzle-orm": "^0.45.4",

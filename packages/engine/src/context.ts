@@ -1,6 +1,7 @@
 // What every engine module shares: the connection handles, the clock and the small types that
 // travel with a transaction. Modules take an EngineContext instead of reaching into the class.
 
+import type { ModelRouter } from "@factory/ai-gateway";
 import type { WorkflowDefinition } from "@factory/contracts";
 import type { actorTypes, schema } from "@factory/db";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
@@ -34,6 +35,8 @@ export interface EngineContext {
 	readonly leaseSeconds: number;
 	readonly artefactResolver: ArtefactResolver | undefined;
 	readonly artefactReader: ArtefactReader | undefined;
+	/** Picks each agent step's profile and model at lease time; without one, leases carry none. */
+	readonly router: ModelRouter | undefined;
 	// Definition rows never change once referenced, so caching by id is safe.
 	readonly definitions: Map<string, WorkflowDefinition>;
 }

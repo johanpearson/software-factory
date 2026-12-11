@@ -51,7 +51,10 @@ function outranks(a: { cost: number; tokens: number }, b: { cost: number; tokens
 
 /** The subscription adapter's UsageMeter: the SDK's result message becomes the usage record. */
 export const subscriptionMeter: UsageMeter<SDKResultMessage> = {
-	measure: (result, { role }) => usageFromResult(result, role),
+	measure: (result, { role, runtimeProfile = SUBSCRIPTION_PROFILE }) => ({
+		...usageFromResult(result, role),
+		runtimeProfile,
+	}),
 };
 
 export function errorText(result: SDKResultMessage): string {

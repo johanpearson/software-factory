@@ -189,6 +189,9 @@ importers:
 
   packages/engine:
     dependencies:
+      '@factory/ai-gateway':
+        specifier: workspace:*
+        version: link:../ai-gateway
       '@factory/contracts':
         specifier: workspace:*
         version: link:../contracts

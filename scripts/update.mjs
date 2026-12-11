@@ -21,6 +21,7 @@ const wslDir = process.env.FACTORY_WSL_DIR ?? "~/factory/software-factory";
 // Paths whose change in the WSL checkout means the worker has new code to load.
 const WORKER_PATHS = [
 	"apps/worker/",
+	"packages/ai-gateway/",
 	"packages/contracts/",
 	"packages/secrets/",
 	"ai/",
