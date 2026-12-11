@@ -70,6 +70,40 @@ describe("artefacts reported at completion", () => {
 		expect(rows[0].n).toBe(0);
 	});
 
+	it("fails the step, without a retry or a row, when the repository is not configured (#207)", async () => {
+		const { runId, job } = await w.startRun();
+		const outside = { ...ref(doc("outside", "o")), repo: "evil/repo" };
+		await expect(w.finish(job, [outside])).resolves.toEqual({ applied: true });
+
+		expect(await runRow(w.db, runId)).toMatchObject({ status: "failed" });
+		const { rows } = await w.db.query("select error from step_run where run_id = $1", [runId]);
+		expect(rows).toEqual([
+			{ error: "artefacts reported in evil/repo, which is not configured for artefacts" },
+		]);
+		const recorded = await w.db.query(
+			"select count(*)::int as n from artefact where repo = 'evil/repo'",
+		);
+		expect(recorded.rows[0].n).toBe(0);
+	});
+
+	it("refuses an approval request bound to a repository that is not configured (#207)", async () => {
+		const request = {
+			kind: "stage_gate" as const,
+			risk: "low" as const,
+			requestedAction: "Approve",
+			reason: "outside",
+			riskNotes: [],
+			artefacts: [{ ...ref(doc("outside-approval", "p")), repo: "evil/repo" }],
+		};
+		await expect(w.engine.approvals.create(request, operator)).rejects.toThrow(
+			/evil\/repo, which is not configured for artefacts/,
+		);
+		const { rows } = await w.db.query("select count(*)::int as n from approval where reason = $1", [
+			"outside",
+		]);
+		expect(rows[0].n).toBe(0);
+	});
+
 	it("refuses the same commit with a different content hash", async () => {
 		const first = await w.startRun();
 		await w.finish(first.job, [ref(doc("dup", "d"))]);

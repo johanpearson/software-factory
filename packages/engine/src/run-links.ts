@@ -14,8 +14,9 @@ export interface RunLinkPolicy {
 }
 
 /**
- * The repositories a run's artefacts live in that the policy allows. A worker reports the repo of
- * what it committed, and nothing checks it on the way in, so the policy decides what is linked.
+ * The repositories a run's artefacts live in that the policy allows. The engine checks a reported
+ * repo when it is recorded (#207), but an engine built without that list records any, and rows
+ * from before the check remain, so the policy still decides what is linked.
  */
 export function runRepositories(
 	artefacts: readonly { repo: string }[],

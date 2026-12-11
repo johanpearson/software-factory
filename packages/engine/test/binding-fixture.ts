@@ -130,6 +130,7 @@ export function useBindingWorld(): BindingWorld {
 			connectionString: appRoleUrl(),
 			pollingIntervalSeconds: 0.5,
 			artefactResolver: resolver,
+			artefactRepos: ["me/incubator"],
 		});
 		await world.engine.start();
 		world.db = await ownerClient();
